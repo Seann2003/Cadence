@@ -205,14 +205,14 @@ async fn packaged_protocols() {
             cmd.arg("--disable-sigusr1")
                 .arg(bin.with_file_name("index.js"))
                 .arg("acp")
-                .env("AGENT_CLI_CREDENTIAL_STORE", "file");
+                .env("AGENT_CLI_CREDENTIAL_STORE", "memory");
             let mut io = rpc::Rpc::spawn(&mut cmd).unwrap();
             let result =
                 tokio::time::timeout(Duration::from_secs(45), cursor::open(&mut io, &cwd, None))
                     .await
                     .unwrap();
             io.close().await;
-            assert!(result.unwrap_err().contains("Sign in"));
+            assert!(result.unwrap_err().contains("CURSOR_API_KEY"));
         } else {
             let cfg = cwd.join("config.json");
             fs::write(&cfg, r#"{"telemetry":false}"#).unwrap();

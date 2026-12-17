@@ -27,25 +27,39 @@ static PACKAGE: Bundle = Bundle {
     recheck: tokio::sync::Notify::const_new(),
 };
 const ID: &str = "cursor";
+const SIGN_IN: &str = "Sign in by launching Cadence with CURSOR_API_KEY set. Saved Cursor logins are unavailable in the sandbox.";
 pub const HARNESS:Harness=Harness{
     id:ID,name:"Cursor",install:Install::Pinned(&PACKAGE),
     run:|t|Box::pin(run(t)),catalog:|b|Box::pin(catalog(b)),quota:None,
     modes:&["read-only","auto"],helpers:false,summaries:false,metered:false,file_approvals:false,needs_grant:false,
-    notice:"Cursor Agent uses ACP. Shell disabled. Cursor account privacy settings and network traffic apply. No usage limits.",
+    notice:"Cursor Agent requires CURSOR_API_KEY. Shell disabled. Cursor account privacy settings and network traffic apply. No usage limits.",
 };
 
+static API_KEY: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
+
+pub(super) fn isolate_credentials() {
+    if let Some(key) = std::env::var_os("CURSOR_API_KEY") {
+        // Called at the beginning of main, before starting any threads.
+        std::env::remove_var("CURSOR_API_KEY");
+        if !key.is_empty() {
+            let _ = API_KEY.set(key);
+        }
+    }
+}
+
 async fn launch(bin: &Path, cwd: &Path, home: Option<PathBuf>, write: bool) -> Result<Launch> {
+    let key = API_KEY.get().ok_or(SIGN_IN)?;
     let mut env = Launch::new(&PACKAGE, bin, cwd, home, write, &[]).await?;
     env.command
         .arg("--disable-sigusr1")
         .arg(bin.with_file_name("index.js"))
         .arg("acp")
+        // Saved macOS logins require a security subprocess, blocked by the sandbox.
+        .env("AGENT_CLI_CREDENTIAL_STORE", "memory")
+        .env("CURSOR_API_KEY", key)
         .env("CURSOR_CONFIG_DIR", env.home.join("config"))
         .env("CURSOR_AGENT_DISABLE_DEBUG_LOG", "1")
         .env("DO_NOT_TRACK", "1");
-    if let Some(key) = std::env::var_os("CURSOR_API_KEY") {
-        env.command.env("CURSOR_API_KEY", key);
-    }
     Ok(env)
 }
 fn parse_models(v: &Value) -> Result<Vec<Model>> {
@@ -74,7 +88,7 @@ fn parse_models(v: &Value) -> Result<Vec<Model>> {
         models.push(Model::new(id, label, v["currentModelId"] == id))
     }
     if models.is_empty() {
-        return Err("No Cursor models available. Check your Cursor sign-in.".into());
+        return Err("No Cursor models available. Check CURSOR_API_KEY.".into());
     }
     Ok(models)
 }
@@ -91,11 +105,11 @@ async fn response(io: &mut Rpc, id: u32, session: Option<&str>) -> Result<Value>
             return Err("Unexpected Cursor startup response.".into());
         }
         if v["error"]["code"] == -32000 {
-            return Err("Sign in with agent login or launch Cadence with CURSOR_API_KEY.".into());
+            return Err(SIGN_IN.into());
         }
         if !v["result"].is_object() || v.get("error").is_some() {
             return Err(
-                "Cursor rejected the session or selected model. Check sign-in and refresh models."
+                "Cursor rejected the session or selected model. Check CURSOR_API_KEY and refresh models."
                     .into(),
             );
         }
