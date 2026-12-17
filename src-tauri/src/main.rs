@@ -1245,6 +1245,7 @@ fn tray_action(app: &AppHandle, action: &str) {
 }
 
 fn main() {
+    harness::isolate_credentials();
     let context = tauri::tauri_build_context!();
     #[cfg(test)]
     let context = lifecycle_qa::context(context);

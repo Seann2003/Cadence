@@ -116,6 +116,11 @@ pub static ALL: &[Harness] = &[
     cursor::HARNESS,
     kimi::HARNESS,
 ];
+/// Keep provider secrets out of Git, build tools and other agents.
+pub fn isolate_credentials() {
+    cursor::isolate_credentials();
+}
+
 pub fn get(id: &str) -> Result<&'static Harness> {
     ALL.iter()
         .find(|h| h.id == id)
