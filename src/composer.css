@@ -1,13 +1,14 @@
 .composer .box {
   padding: 13px 9px 9px;
   background: #171717;
-  border: 1px solid #ffffff16;
+  border: 1px solid var(--line);
   border-radius: 17px;
-  box-shadow: 0 2px 5px #0002;
-  transition: border-color 0.12s;
 }
 .composer .box:focus-within {
-  border-color: #ffffff32;
+  border-color: var(--edge);
+}
+.composer .box:has(textarea:focus) {
+  border-color: var(--accent);
 }
 .composer .box textarea.form-control {
   font: 16px/1.5 var(--ui);

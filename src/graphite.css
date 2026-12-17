@@ -681,7 +681,7 @@ header .grow {
 header span {
   pointer-events: none;
 }
-header > button {
+.column header > button:not(.headTitle) {
   flex-shrink: 0;
 }
 svg.icon {
@@ -710,6 +710,7 @@ hr {
   align-items: center;
   max-width: 430px;
   text-align: center;
+  overflow-wrap: anywhere;
   padding: 32px;
   gap: 18px;
 }
@@ -917,11 +918,12 @@ header .tag {
   flex: none;
   font-weight: 400;
 }
-header .changes {
+header .headerAction {
   color: var(--sub);
   padding: 6px 9px;
   gap: 6px;
   font-size: 13px;
+  white-space: nowrap;
 }
 header .reveal {
   margin-left: 65px;
@@ -1054,9 +1056,13 @@ aside header .ic {
   .column header .tag {
     font-size: 12px;
   }
-  header .changes {
-    padding: 5px;
-    font-size: 13px;
+  .column header > .headerAction {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+  }
+  .column header > .headerAction span {
+    display: none;
   }
   .column header {
     gap: 7px;
@@ -1164,13 +1170,23 @@ dialog.modal-content:has(.projects) {
 #app textarea:focus-visible {
   outline: none;
 }
-.foot .clip {
+.foot .terminalButton .clip {
   font-family: var(--code);
+}
+.foot .push {
+  flex: none;
+  white-space: nowrap;
+}
+.foot .workspaceState {
+  gap: 5px;
 }
 .projectRows .item .caption {
   font-size: 13px;
 }
 @media (max-width: 850px) {
+  .terminalButton .baseCommit {
+    display: none;
+  }
   #app .reviewActions .btn {
     padding-inline: 8px;
     font-size: 13px;
@@ -1314,11 +1330,73 @@ dialog .choice input {
   flex: none;
   accent-color: var(--accent);
 }
-.settings .projectPath {
-  overflow-wrap: anywhere;
+dialog.modal-content:has(.settings) {
+  width: 490px;
+  display: flex;
+  flex-direction: column;
 }
-.settings p {
+.settings {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   font-size: 14px;
+}
+.settings .projectPath {
+  flex: none;
+  margin: 3px 0 8px;
+  overflow-wrap: anywhere;
+  max-height: 10vh;
+  overflow: auto;
+}
+.settingsBody {
+  overflow: auto;
+  margin-inline: -5px;
+  padding: 0 5px 5px;
+}
+.settingsBody label {
+  margin: 14px 0 5px;
+}
+.settingsBody p {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 5px 0;
+}
+.settingsBody .choice + p {
+  margin-left: 25px;
+}
+.settingsBody > details {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.settingsBody summary {
+  padding: 7px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.settingsBody summary small {
+  float: right;
+  font-weight: 400;
+}
+.projectDefaults {
+  display: flex;
+  gap: 14px;
+}
+.projectDefaults label {
+  flex: 1;
+  min-width: 0;
+  margin-top: 5px;
+}
+.setupEnvironment summary {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--sub);
+}
+.settings > button {
+  align-self: flex-end;
+  min-width: 76px;
+  margin-top: 10px;
+  flex: none;
 }
 .taskOptions {
   display: grid;

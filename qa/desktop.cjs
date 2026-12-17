@@ -952,10 +952,17 @@ const { chromium } = require("playwright"),
     // Adding a project opens a chat straight away, without a form.
     await p.waitForSelector("textarea");
     await p.locator("aside").getByText("New chat", { exact: true }).waitFor();
-    await p.getByTitle("Rename chat").click();
-    await p.getByLabel("Chat name").fill("Retry failed requests");
-    await click("Save name");
-    await p.locator("aside").getByText("Retry failed requests").waitFor();
+    const useTitle = p.getByRole("button", {
+      name: "Use chat title as prompt",
+    });
+    assert.equal(await useTitle.count(), 0);
+    const renameChat = async (name) => {
+      await p.getByTitle("Rename chat").click();
+      await p.getByLabel("Chat name").fill(name);
+      await click("Save name");
+      await p.locator("aside").getByText(name, { exact: true }).waitFor();
+    };
+    await renameChat("Retry failed requests");
     assert.equal(await p.getByTitle("Task actions").count(), 0);
     const usage = p.getByRole("button", { name: "Usage overview" });
     const card = p.locator("#usage-card");
@@ -965,12 +972,18 @@ const { chromium } = require("playwright"),
     await click("Save limit");
     await p.keyboard.press("Escape");
     await shot("task");
+    await useTitle.click();
+    const draft = p.locator("textarea");
+    assert.equal(await draft.inputValue(), "Retry failed requests");
+    assert.ok(await draft.evaluate((el) => el === document.activeElement));
+    assert.equal(await useTitle.count(), 0);
+    await draft.fill("");
     await click("Reference a task file");
     await p.waitForFunction(() =>
       document.querySelector("textarea").value.includes("@src/retry.ts"),
     );
-    const draft = p.locator("textarea");
     const original = await draft.inputValue();
+    assert.equal(await useTitle.count(), 0);
     await draft.evaluate((el) => el.setSelectionRange(2, 5));
     await click("Record prompt");
     await p.getByText("Testing voice").waitFor();
@@ -1434,6 +1447,30 @@ const { chromium } = require("playwright"),
     assert.equal(await dialog.count(), 0);
     await p.setViewportSize({ width: 760, height: 560 });
     assert.ok(await p.evaluate(() => document.body.scrollWidth <= innerWidth));
+    const checkCompactLayout = async () => {
+      for (const selector of [".column header", ".tools", ".foot"]) {
+        assert.ok(
+          await p
+            .locator(selector)
+            .evaluate((el) => el.scrollWidth <= el.clientWidth),
+          selector + " overflowed the window",
+        );
+      }
+      assert.ok(
+        await p
+          .locator(".workspaceState")
+          .evaluate((el) => el.clientHeight <= 24),
+        "Workspace status should fit on one line",
+      );
+    };
+    await checkCompactLayout();
+    await shot("finished-small");
+    await renameChat(
+      "Investigate intermittent failures while synchronizing a large workspace across agents",
+    );
+    await checkCompactLayout();
+    await shot("long-title-small");
+    await renameChat("Retry failed requests");
 
     await usage.hover();
     await card.waitFor();
@@ -1471,9 +1508,44 @@ const { chromium } = require("playwright"),
     await p.getByRole("dialog").getByText("Retry failed requests").click();
     await p.waitForSelector("textarea");
     await click("Project settings");
+    const advanced = dialog.locator("summary").filter({ hasText: "Advanced" });
+    const command = p.getByLabel("Worktree setup");
+    async function expectSettingsFrame() {
+      assert.ok(
+        await dialog
+          .locator(".projectPath")
+          .evaluate(
+            (el) => el.clientHeight > 0 && el.scrollHeight <= el.clientHeight,
+          ),
+        "Project path should remain readable while scrolling",
+      );
+      assert.ok(
+        await dialog.evaluate((el) => {
+          const frame = el.getBoundingClientRect();
+          const heading = el.querySelector("h2").getBoundingClientRect();
+          const save = el
+            .querySelector(".settings > button")
+            .getBoundingClientRect();
+          return (
+            heading.top >= frame.top &&
+            save.bottom <= frame.bottom &&
+            el.scrollWidth <= el.clientWidth
+          );
+        }),
+        "Settings should scroll inside the dialog, keeping the heading and Save visible",
+      );
+    }
+    await advanced.waitFor();
+    await expectSettingsFrame();
+    assert.ok(await command.isHidden());
+    assert.ok(await dropdown("Default permissions").isHidden());
+    await shot("settings-compact");
     await p.getByLabel("Trust Claude Code").check();
-    await p.getByLabel("Allow cross-provider review").check();
-    await choose("Parallel agents in this project", "2");
+    await p.getByLabel("Cross-provider review").check();
+    await advanced.focus();
+    await p.keyboard.press("Enter");
+    await dropdown("Parallel agents").getByText("Use global limit").waitFor();
+    await choose("Parallel agents", "2");
     await dropdown("Default permissions").click();
     await option("Read-only").waitFor();
     await shot("project-permissions");
@@ -1490,14 +1562,23 @@ const { chromium } = require("playwright"),
       .waitFor();
     await p.keyboard.press("Enter");
     await dropdown("Default permissions").getByText("Read-only").waitFor();
-    const command = p.getByLabel("Worktree setup");
+    await shot("settings-advanced");
     await command.fill("npm ci");
-    const save = p.getByRole("button", { name: "Save project settings" });
+    await dialog.getByText("Shell environment").click();
+    await dialog.getByText(/bin\/sh at the worktree root/).waitFor();
+    await dialog.getByText("Shell environment").click();
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
     assert.ok(await save.isDisabled());
     await p.getByLabel("Approve this exact command").check();
     await command.fill("npm test");
     assert.ok(await save.isDisabled());
+    await advanced.click();
+    await advanced.getByText("Setup needs approval").waitFor();
+    assert.ok(await save.isDisabled());
+    await advanced.click();
     await p.getByLabel("Approve this exact command").check();
+    await p.getByLabel("Approve this exact command").scrollIntoViewIfNeeded();
+    await expectSettingsFrame();
     await shot("settings");
     await save.click();
     await p.waitForFunction(
@@ -1509,6 +1590,16 @@ const { chromium } = require("playwright"),
       await p.evaluate(() => window.savedPolicy.settings.concurrency),
       2,
     );
+    await click("Project settings");
+    await advanced.getByText("Worktree setup enabled").waitFor();
+    assert.ok(await command.isHidden());
+    await save.click();
+    await dialog.waitFor({ state: "hidden" });
+    const saved = await p.evaluate(() => window.savedPolicy);
+    assert.equal(saved.settings.mode, "read-only");
+    assert.equal(saved.settings.concurrency, 2);
+    assert.equal(saved.settings.setup, "npm test");
+    assert.equal(saved.approveSetup, false);
     await click("Review changes");
     await click("Ask reviewer");
     await choose("Reviewer", /^Claude/);
@@ -1559,6 +1650,18 @@ const { chromium } = require("playwright"),
     await shot("limits-small");
     await click("Send to Claude");
     await p.getByText("Allow this file change once?").waitFor();
+    await checkCompactLayout();
+    assert.ok(
+      await p.locator(".sessions").evaluate((el) => {
+        const selected = el
+          .querySelector('[aria-current="true"]')
+          .getBoundingClientRect();
+        const bounds = el.getBoundingClientRect();
+        return selected.top >= bounds.top && selected.bottom <= bounds.bottom;
+      }),
+      "Selected chat status should fit above Code progress",
+    );
+    await shot("approval-small");
     assert.equal(await p.evaluate(() => window.allowedAgents), true);
     assert.deepEqual(await p.evaluate(() => window.agentLimits), {
       helpers: 3,
@@ -1612,7 +1715,9 @@ const { chromium } = require("playwright"),
     assert.equal(await p.getByText("Isolated worktree").count(), 0);
     await click("Project settings");
     await p.getByRole("dialog").waitFor();
+    await advanced.click();
     assert.equal(await p.getByLabel("Worktree setup").count(), 0);
+    assert.equal(await dropdown("Parallel agents").count(), 0);
     await p.keyboard.press("Escape");
     await chooseModel.click();
     await click("Codex models");
@@ -1669,6 +1774,7 @@ const { chromium } = require("playwright"),
       .filter({ has: p.locator('.projectHeading[title="/tmp/Atlas"]') });
     await atlas.getByText(/Show .* more/).click();
     await atlas.getByText("Continue claude plan").waitFor();
+    assert.equal(await atlas.getByText("Atlas-wt", { exact: true }).count(), 2);
     await p.setViewportSize({ width: 1160, height: 780 });
     await rail.locator(".sessions").evaluate((el) => {
       el.scrollTop = 0;

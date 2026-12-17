@@ -11,3 +11,9 @@ src-tauri/gen/
 !.env.example
 *.sqlite*
 __pycache__/
+
+# Impeccable is installed per checkout. Keep consent and caches local.
+.agents/skills/impeccable/
+.impeccable/config.local.json
+.impeccable/hook.cache.json
+.impeccable/hook.pending.json

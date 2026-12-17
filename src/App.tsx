@@ -879,9 +879,15 @@ function App() {
             <IconEdit />
             New chat<kbd>⌘ N</kbd>
           </button>
-          <button className="muted" onClick={() => open("Search tasks")}>
+          <button
+            className="muted"
+            title="Search chats · ⌘K"
+            aria-label="Search"
+            onClick={() => open("Search tasks")}
+          >
             <IconSearch />
-            Search<kbd>⌘ K</kbd>
+            <span>Search</span>
+            <kbd>⌘ K</kbd>
           </button>
           <button
             className="muted"
@@ -898,7 +904,7 @@ function App() {
                     : ""
               }
             />
-            CLI sessions
+            <span>CLI sessions</span>
             <kbd>
               {sidebar.warnings.length
                 ? "!"
@@ -1056,22 +1062,25 @@ function App() {
                 <AgentActivity key={task.id} task={task} />
               )}
               <button
-                className="summaryButton"
+                className="headerAction"
+                aria-label="Summary"
                 title="Summarize what this chat did"
                 disabled={!task.last_message_id || !harness?.summaries}
                 onClick={() => open("Chat summary")}
               >
                 <IconListDetails />
-                Summary
+                <span>Summary</span>
               </button>
               {gitTask && (
                 <button
-                  className="changes"
+                  className="headerAction changes"
+                  title="Review changes"
+                  aria-label="Changes"
                   disabled={busy || active(task) || locked}
                   onClick={review}
                 >
                   <IconGitCompare />
-                  Changes
+                  <span>Changes</span>
                 </button>
               )}
             </>
@@ -1258,15 +1267,19 @@ function App() {
                           </>
                         )}
                       </p>
-                      <button
-                        className="btn"
-                        onClick={() => {
-                          editDraft(task.title);
-                          editor.current?.focus();
-                        }}
-                      >
-                        Use task name as prompt <IconArrowRight />
-                      </button>
+                      {task.title !== NEW_CHAT &&
+                        !draft &&
+                        !voice.recording && (
+                          <button
+                            className="btn"
+                            onClick={() => {
+                              editDraft(task.title);
+                              editor.current?.focus();
+                            }}
+                          >
+                            Use chat title as prompt <IconArrowRight />
+                          </button>
+                        )}
                     </div>
                   )}
                 {unavailable && (
@@ -1538,9 +1551,12 @@ function App() {
                     }}
                   />
                   <button
+                    className="terminalButton"
                     title={
                       "Open in Terminal · " +
-                      (gitTask ? task.branch : task.repo)
+                      (gitTask
+                        ? task.branch + " · " + task.base.slice(0, 8)
+                        : task.repo)
                     }
                     aria-label="Open in Terminal"
                     disabled={busy || unavailable}
@@ -1550,15 +1566,22 @@ function App() {
                   >
                     {gitTask ? <IconGitBranch /> : <IconFolder />}
                     <span className="clip">
-                      {gitTask
-                        ? `cadence/${id.slice(0, 8)} · ${task.base.slice(0, 8)}`
-                        : folder(task.repo)}
+                      {gitTask ? (
+                        <>
+                          cadence/{id.slice(0, 8)}
+                          <span className="baseCommit">
+                            {" "}
+                            · {task.base.slice(0, 8)}
+                          </span>
+                        </>
+                      ) : (
+                        folder(task.repo)
+                      )}
                     </span>
                   </button>
-                  <span className="push" />
                   {focusMode ? (
                     <button
-                      className="line small"
+                      className="line small push"
                       onClick={() => open("Task usage")}
                     >
                       <IconGauge />
@@ -1568,7 +1591,7 @@ function App() {
                       tokens
                     </button>
                   ) : (
-                    <>
+                    <span className="line push workspaceState">
                       {gitTask && <IconLock />}
                       {unavailable
                         ? "Workspace unavailable"
@@ -1577,7 +1600,7 @@ function App() {
                           : task.cleaned
                             ? "Branch retained"
                             : "Isolated worktree"}
-                    </>
+                    </span>
                   )}
                 </div>
               </div>
@@ -2137,7 +2160,6 @@ function App() {
                       selected={id}
                       busy={busy}
                       choose={choose}
-                      search
                     />
                   ))}
               </div>

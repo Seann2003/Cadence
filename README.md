@@ -83,7 +83,7 @@ Open a Git checkout with **Add project → Local folder**. A plain parent folder
 
 ## Project settings
 
-The project settings offer **Supervised** and **Read-only** as defaults. In the composer, choose **Use project default** to follow changes to that setting, or choose a specific mode for the current chat. Read-only blocks agent edits. Supervised Codex can write within its workspace and request escalations. Supervised Claude has read and search tools, asks before each file edit and has no shell. Reviewers run separately from builders. The Claude reviewer has no tools.
+Open **Project settings** from the sidebar to manage Claude access and, in Git projects, cross-provider review. Expand **Advanced** to choose **Supervised** or **Read-only** as the default. Git projects also have an optional setup command and a parallel agent limit here. They use the global limit unless you set a project limit. In the composer, choose **Use project default** to follow changes to that setting, or choose a specific mode for the current chat. Read-only blocks agent edits. Supervised Codex can write within its workspace and request escalations. Supervised Claude has read and search tools, asks before each file edit and has no shell. Reviewers run separately from builders. The Claude reviewer has no tools.
 
 Use the shield beside the model picker to change permissions for an idle task. **Auto** allows Codex to run sandboxed commands and write in the workspace with escalations denied. Claude Auto allows validated workspace edits without a prompt and keeps shell commands disabled. **Full access** (dangerously skip permissions) requires explicit confirmation for that chat. It allows shell commands, network access and changes outside the workspace without approval. The selection persists across turns. Reviews stay read-only. Separately approved setup commands still run.
 
@@ -97,7 +97,7 @@ Open the model menu in the message bar to search the signed-in CLI’s catalog. 
 
 **Code progress** opens a drawer from the sidebar. It refreshes every two seconds during a run. Select a file to see its changes since the task’s base commit, including uncommitted work and new files. Local folders show readable files modified since the latest turn began, including edits by other applications. Hidden, generated and nested project folders may be skipped. The view is limited to 500 entries, 12,000 scanned entries in local folders, 256 KB per new or local file and 1 MiB per Git patch. Closing the drawer stops refreshes.
 
-By default, reviews use the builder’s provider in a fresh session. Enable **Allow cross-provider review** in the Git project’s settings to choose a different provider when confirming a review. That provider receives the displayed patch and goal, uses its own defaults and may charge separately. The builder keeps its original session. Claude access is still required for any Claude review.
+By default, reviews use the builder’s provider in a fresh session. Enable **Cross-provider review** in the Git project’s settings to choose a different provider when confirming a review. That provider receives the displayed patch and goal, uses its own defaults and may charge separately. The builder keeps its original session. Claude access is still required for any Claude review.
 
 An optional, explicitly approved shell command runs before the first builder turn in each newly created or restored worktree, including read-only tasks. Setup uses /bin/sh with temporary HOME and TMPDIR and a fixed PATH including Homebrew. Scripts can change across revisions, use the network and access your files. The command is stored locally. Keep secrets out of it. A failure or five-minute timeout preserves the files. **Retry setup** runs only the command.
 
@@ -137,6 +137,8 @@ codesign --verify --strict --deep src-tauri/target/release/bundle/macos/Cadence.
 ```
 
 Use `npm run desktop` for local development. Close the packaged app first. Both share a single-instance lock and data under `~/Library/Application Support/local.cadence.desktop`. The SQLite file and task trees are kept there. Clearing a conversation retains Git work and provider-side history. Storage relies on OS permissions. Redaction catches common credential patterns only. Keep secrets out of prompts.
+
+For optional UI checks in Codex, run `npx impeccable@4.13.16 install --project --providers=codex` from the repository root. Reload Codex and review the project hooks in `/hooks`. The checks run after edits and at the end of a turn when the skill is installed and the hooks are trusted. The skill and local consent stay on your machine.
 
 ## Safety and limits of this build
 

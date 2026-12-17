@@ -49,7 +49,8 @@ export function SessionRow({
   busy,
   choose,
   organize,
-}: Props & { row: Entry; search?: boolean }) {
+  projectPath,
+}: Props & { row: Entry; projectPath?: string }) {
   const task = "status" in row ? row : null;
   const status = task
     ? chatStatus(task)
@@ -84,7 +85,9 @@ export function SessionRow({
               <StatusIcon {...status} />
               {status.label}
             </span>
-            <span className="clip project">{project}</span>
+            {row.repo !== projectPath && (
+              <span className="clip project">{project}</span>
+            )}
           </span>
         </span>
         {task?.unread ? (
@@ -215,7 +218,12 @@ export function TaskList({
             {!closed && (
               <>
                 {(expanded[key] ? rows : compact).map((row) => (
-                  <SessionRow key={entryKey(row)} row={row} {...props} />
+                  <SessionRow
+                    key={entryKey(row)}
+                    row={row}
+                    projectPath={path}
+                    {...props}
+                  />
                 ))}
                 {!rows.length && (
                   <p className="emptySection">

@@ -145,115 +145,127 @@ export function ProjectSettings({
       }}
     >
       <p className="projectPath">{repo}</p>
-      <label>
-        Default permissions
-        <Dropdown
-          label="Default permissions"
-          name="mode"
-          defaultValue={initial.mode}
-          options={defaults}
-        />
-      </label>
-      <p>
-        Choose Auto or Full access for an individual chat using the shield
-        beside the model.
-      </p>
-      <label className="choice">
-        <input
-          type="checkbox"
-          name="claude"
-          defaultChecked={initial.claude_trusted}
-        />
-        Trust Claude Code with this project
-      </label>
-      <p>
-        Claude can receive code from{" "}
-        {local
-          ? "this local folder"
-          : "this repository and its Cadence worktrees across revisions"}
-        . Uncheck to block future launches and resumes. Stop active runs
-        separately.
-      </p>
-      {!local && (
-        <>
-          <label className="choice">
-            <input
-              type="checkbox"
-              name="crossReview"
-              defaultChecked={initial.cross_review}
-            />
-            Allow cross-provider review
-          </label>
-          <p>
-            Each review asks before sharing the patch and goal with the other
-            provider. Separate charges may apply. Claude also requires project
-            trust.
-          </p>
-          <label>
-            Parallel agents in this project
-            <Dropdown
-              label="Parallel agents in this project"
-              name="concurrency"
-              defaultValue={String(initial.concurrency ?? "")}
-              options={[
-                { value: "", label: "Use global limit" },
-                ...Array.from({ length: 10 }, (_, i) => ({
-                  value: String(i + 1),
-                  label: String(i + 1),
-                })),
-              ]}
-            />
-          </label>
-          <p>
-            The global limit still applies. Change this when the project is
-            idle.
-          </p>
-        </>
-      )}
-      {!local && (
-        <label>
-          Worktree setup · optional
+      <div className="settingsBody">
+        <label className="choice">
           <input
-            className="form-control"
-            autoComplete="off"
-            spellCheck={false}
-            value={setup}
-            placeholder="npm ci"
-            maxLength={4096}
-            onChange={(e) => {
-              edit(e.target.value);
-              approve(false);
-            }}
+            type="checkbox"
+            name="claude"
+            defaultChecked={initial.claude_trusted}
+            aria-describedby="claudeTrust"
           />
+          Trust Claude Code
         </label>
-      )}
-      {!local && setup && (
-        <>
-          <p>
-            Runs with /bin/sh at the root of each new or restored task worktree
-            before the first builder turn, even in read-only mode. Uses
-            temporary HOME and TMPDIR, a system and Homebrew PATH, and no copied
-            environment files.
-          </p>
-          <p>
-            Scripts can change between revisions and access local files and the
-            network. Only approve trusted commands. Keep secrets out of this
-            field.
-          </p>
-          {changed && (
+        <p id="claudeTrust">
+          {local
+            ? "Share code from this folder."
+            : "Share code from this repo and its worktrees across revisions."}
+          {initial.claude_trusted && " Revoking access won’t stop active runs."}
+        </p>
+        {!local && (
+          <>
             <label className="choice">
               <input
                 type="checkbox"
-                checked={approved}
-                onChange={(e) => approve(e.target.checked)}
+                name="crossReview"
+                defaultChecked={initial.cross_review}
+                aria-describedby="reviewAccess"
               />
-              Approve this exact command
+              Cross-provider review
             </label>
+            <p id="reviewAccess">
+              Confirm each patch and goal before sharing. Charges may apply.
+            </p>
+          </>
+        )}
+        <details>
+          <summary>
+            Advanced
+            {setup && (
+              <small className={changed && !approved ? "amber" : ""}>
+                {changed && !approved
+                  ? "Setup needs approval"
+                  : "Worktree setup enabled"}
+              </small>
+            )}
+          </summary>
+          <div className="projectDefaults">
+            <label>
+              Default permissions
+              <Dropdown
+                label="Default permissions"
+                name="mode"
+                defaultValue={initial.mode}
+                options={defaults}
+              />
+            </label>
+            {!local && (
+              <label>
+                Parallel agents
+                <Dropdown
+                  label="Parallel agents"
+                  title="Change while idle. The global limit still applies."
+                  name="concurrency"
+                  defaultValue={String(initial.concurrency ?? "")}
+                  options={[
+                    { value: "", label: "Use global limit" },
+                    ...Array.from({ length: 10 }, (_, i) => ({
+                      value: String(i + 1),
+                      label: String(i + 1),
+                    })),
+                  ]}
+                />
+              </label>
+            )}
+          </div>
+          {!local && (
+            <>
+              <label>
+                Worktree setup · optional
+                <input
+                  className="form-control"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={setup}
+                  placeholder="npm ci"
+                  maxLength={4096}
+                  onChange={(e) => {
+                    edit(e.target.value);
+                    approve(false);
+                  }}
+                />
+              </label>
+              {setup && (
+                <>
+                  <p>
+                    Runs before the first turn in each new or restored worktree,
+                    even in read-only mode. Scripts can change, access files and
+                    use the network. Keep secrets out.
+                  </p>
+                  <details className="setupEnvironment">
+                    <summary>Shell environment</summary>
+                    <p>
+                      /bin/sh at the worktree root. Temporary HOME and TMPDIR,
+                      system and Homebrew PATH, no copied environment files.
+                    </p>
+                  </details>
+                  {changed && (
+                    <label className="choice">
+                      <input
+                        type="checkbox"
+                        checked={approved}
+                        onChange={(e) => approve(e.target.checked)}
+                      />
+                      Approve this exact command
+                    </label>
+                  )}
+                </>
+              )}
+            </>
           )}
-        </>
-      )}
+        </details>
+      </div>
       <button className="btn primary" disabled={busy || (changed && !approved)}>
-        Save project settings
+        Save
       </button>
     </form>
   );

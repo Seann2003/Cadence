@@ -149,7 +149,7 @@ export function AgentActivity({ task }: { task: Task }) {
   return (
     <div ref={dock} className="agentDock">
       <button
-        className="changes"
+        className="headerAction"
         ref={button}
         aria-expanded={open}
         aria-controls={open ? "agent-report" : undefined}
