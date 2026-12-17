@@ -1,0 +1,14 @@
+[
+  "Fix login retries",
+  "Add a sidebar button",
+  "Prevent duplicate refunds",
+  "Optimize SQLite cache invalidation",
+  "Review the migration",
+  "Test the approval queue",
+  "Explain the streaming architecture",
+  "Fix focus after the dialog closes when the current project is removed",
+  "Add pagination to GitHub issues and preserve the selected repository",
+  "Check that cancelling an in-flight API request cannot overwrite newer results",
+  "Verify that a retry after an expired token preserves the original payment",
+  "Fix chat history\nKeep the existing export format and add a regression test"
+]

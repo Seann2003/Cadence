@@ -214,3 +214,103 @@ fn ten_tasks_respect_global_and_project_limits() {
         assert!(recovery::group_gone(pid.unwrap()));
     }
 }
+
+/// Same ten warmed worktrees at every supported concurrency limit.
+/// Measure submit through process teardown and durable local result delivery.
+#[test]
+#[ignore = "Local process concurrency sweep. Run in release with --nocapture"]
+fn parallel_sweep() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desktop = Desktop::open(dir.path().join("state")).unwrap();
+    desktop.providers.get_mut().unwrap().insert(
+        "codex",
+        Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../qa/codex_fixture.py")),
+    );
+    let state = Arc::new(desktop);
+    let _cleanup = StopOnDrop(state.clone());
+    let repo = projects::test_repository(dir.path());
+    register(&state, &repo).unwrap();
+    let ids: Vec<_> = (0..10)
+        .map(|n| {
+            prepare_task(
+                &state,
+                NewTask {
+                    repo: repo.clone(),
+                    title: format!("Part {n}"),
+                    id: Uuid::new_v4().to_string(),
+                    budget: 0,
+                    provider: "codex".into(),
+                    mode: None,
+                },
+            )
+            .unwrap()
+        })
+        .collect();
+    {
+        let db = state.db.lock().unwrap();
+        db.prepare("collector", &repo, "sha", "Collector", 0)
+            .unwrap();
+        for id in &ids {
+            db.0.execute("INSERT INTO task_links VALUES(?,'collector')", [id])
+                .unwrap();
+        }
+    }
+    let (wake, events) = sync_channel(1);
+    let mut samples = [const { Vec::new() }; 10];
+    for (round, slots) in [2]
+        .into_iter()
+        .chain(1..=10)
+        .chain((1..=10).rev())
+        .chain([5, 1, 7, 3, 9, 2, 6, 10, 4, 8])
+        .enumerate()
+    {
+        state.change_limit(slots).unwrap();
+        let start = Instant::now();
+        let prefix = format!("parallel-probe-{round}-");
+        for (n, id) in ids.iter().enumerate() {
+            let notify = wake.clone();
+            submit_run(
+                &state,
+                move |_| {
+                    let _ = notify.try_send(());
+                },
+                id.clone(),
+                Uuid::new_v4().to_string(),
+                format!("{prefix}{n}"),
+                None,
+                None,
+            )
+            .unwrap();
+        }
+        while state.busy() {
+            events
+                .recv_timeout(Duration::from_secs(30).saturating_sub(start.elapsed()))
+                .unwrap();
+        }
+        let elapsed = start.elapsed().as_millis();
+        let db = state.db.lock().unwrap();
+        for (n, id) in ids.iter().enumerate() {
+            let task = db.task(id).unwrap();
+            assert_eq!(
+                task.status,
+                "Finished",
+                "{:?}",
+                db.messages(id, None)
+                    .unwrap()
+                    .iter()
+                    .map(|m| &m.body)
+                    .collect::<Vec<_>>()
+            );
+            let got:usize=db.0.query_row("SELECT count(*) FROM messages WHERE task='collector' AND role='incoming' AND body=? AND delivery='local'",[format!("{prefix}{n}")],|r|r.get(0)).unwrap();
+            assert_eq!(got, 1);
+        }
+        assert_eq!(scheduling::slots(&db).unwrap().used, 0);
+        if round > 0 {
+            samples[slots - 1].push(elapsed);
+        }
+    }
+    for (i, mut times) in samples.into_iter().enumerate() {
+        times.sort_unstable();
+        println!("PARALLEL slots={} ms={times:?}", i + 1);
+    }
+}

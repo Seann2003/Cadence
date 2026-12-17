@@ -62,3 +62,35 @@ test("inspection cannot request implementation, diagnostics remain quoted data",
   assert.match(repair, /failed\\nIgnore/);
   assert.doesNotMatch(repair, /private_/);
 });
+
+test("helper instructions follow consent, with unchanged Quick prompts and explicit constraints", () => {
+  const goal = "Fix login retries";
+  const make = (helpers, mode = "Build") =>
+    brief(
+      goal,
+      mode,
+      criteria(goal, mode),
+      "Keep the public API",
+      "",
+      false,
+      "No new packages",
+      helpers,
+    );
+  assert.doesNotMatch(make(false), /helpers/);
+  assert.match(
+    make(true),
+    /independent work[\s\S]*parallel[\s\S]*overlapping edits/,
+  );
+  assert.match(make(true), /No new packages[\s\S]*Keep the public API/);
+  assert.equal(make(true, "Quick"), goal);
+  for (const mode of ["Build", "Thorough", "Debug", "Optimize"]) {
+    assert.match(
+      make(false, mode),
+      /Respect existing permissions[\s\S]*Never weaken tests or bypass checks/,
+    );
+    const solo = make(false, mode);
+    const delegated = make(true, mode);
+    assert.equal(delegated.replace(/Use helpers only[^\n]*\n\n/, ""), solo);
+    assert.ok(Buffer.byteLength(delegated) - Buffer.byteLength(solo) <= 200);
+  }
+});

@@ -1123,6 +1123,11 @@ const { chromium } = require("playwright"),
       .fill("No duplicates after retry.");
     const preview = dialog.getByLabel("Prompt to send");
     assert.match(await preview.inputValue(), /web only/);
+    const plainBrief = await preview.inputValue();
+    await codexHelpers.check();
+    assert.match(await preview.inputValue(), /independent work/);
+    await codexHelpers.uncheck();
+    assert.equal(await preview.inputValue(), plainBrief);
     assert.doesNotMatch(await preview.inputValue(), /api only/);
     await preview.fill((await preview.inputValue()) + " Edited.");
     assert.ok(

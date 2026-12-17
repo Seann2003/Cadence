@@ -2316,6 +2316,7 @@ function App() {
               ) : (
                 <BriefEditor
                   mode={sendingMode}
+                  helpers={!!harness?.helpers && allowAgents}
                   goal={pending}
                   context={context}
                   readOnly={task.mode === "read-only"}

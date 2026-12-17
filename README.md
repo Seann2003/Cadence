@@ -24,6 +24,8 @@ Both integrations support streaming, cancellation and independent review. Neithe
 
 ## Engineering modes and checks
 
+Quick sends the request verbatim. In other modes, enabling helpers adds a short instruction to divide independent work and verify the combined result. The prompt stays editable. Short action requests such as “Fix login retries” keep their local chat title and skip a separate title request. See the [agent communication guide](CLAUDE.md) and [offline performance measurements](qa/agent-performance.md).
+
 Use the mode in the composer footer with any provider. **Build** is the default for changes. Short questions can start in **Quick**, which sends just your text. **Thorough** asks for invariants, counterexamples and failure paths. **Debug** asks for a reproduction and regression test. **Optimize** asks for comparable measurements and a correctness check. An explicit choice sticks to this task on this Mac. It leaves the model, permissions, effort and helper settings alone.
 
 At confirmation, expand **Edit criteria and project context** to change the definition of done, constraints and paths. You can also edit the final prompt directly. Cadence builds it locally without a model call. Native provider instructions still apply. **Project guide** beside the mode picker saves notes and a suggested check command locally for this project. Prefix a line with `[apps/web]` to include it only for a selected package in that directory or below. Git tasks offer up to 150 tracked manifest names. Discovery reads names only. Direct folders can use notes and manually entered paths.

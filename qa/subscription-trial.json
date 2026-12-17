@@ -1,0 +1,657 @@
+{
+  "batches": [
+    [
+      1,
+      2,
+      3,
+      7,
+      8,
+      10,
+      16
+    ],
+    [
+      4,
+      5,
+      6,
+      11,
+      12,
+      13,
+      15
+    ],
+    [
+      9,
+      14,
+      17,
+      18,
+      19,
+      20
+    ]
+  ],
+  "instruction": "Review these independent Python functions against their own stated contracts. Analyze only the supplied text. Do not use tools or edit files. Report only concrete correctness failures. Return a JSON array with one object per function, in order, with keys id (the integer shown), verdict (BUG or OK), evidence (for BUG give a specific failing input and consequence in at most 25 words, for OK use an empty string). No markdown.",
+  "suffixes": {
+    "before1": "Trace the current path. For requested changes, implement the complete user-facing behavior where the rule belongs. Reuse existing architecture.\n\nDone when\nExercise the requested user path and a realistic failure. Preserve an existing behavior with a regression check.\nCheck interrupted work, stale and duplicate events, and retries. Keep the result bound to the correct task and run.\nCheck empty and paginated results, partial failure, rate limits and stale responses. Avoid duplicate remote writes.\n\nFor questions or analysis, answer without editing. Respect existing permissions. Never weaken tests or bypass checks. Report the evidence for each outcome and identify anything you could not verify.",
+    "before2": "Trace the current path. For requested changes, implement the complete user-facing behavior where the rule belongs. Reuse existing architecture.\n\nDone when\nExercise the requested user path and a realistic failure. Preserve an existing behavior with a regression check.\nProve that duplicate or delayed requests cannot double-apply a transaction. Check precision, failure recovery and reconciliation.\nCheck interrupted work, stale and duplicate events, and retries. Keep the result bound to the correct task and run.\n\nFor questions or analysis, answer without editing. Respect existing permissions. Never weaken tests or bypass checks. Report the evidence for each outcome and identify anything you could not verify.",
+    "before3": "Trace the current path. For requested changes, implement the complete user-facing behavior where the rule belongs. Reuse existing architecture.\n\nDone when\nExercise the requested user path and a realistic failure. Preserve an existing behavior with a regression check.\nProve that duplicate or delayed requests cannot double-apply a transaction. Check precision, failure recovery and reconciliation.\nCheck interrupted work, stale and duplicate events, and retries. Keep the result bound to the correct task and run.\n\nFor questions or analysis, answer without editing. Respect existing permissions. Never weaken tests or bypass checks. Report the evidence for each outcome and identify anything you could not verify.",
+    "after1": "Trace the flow. Reuse existing code to implement the full change at its source.\n\nDone when\nTest the user flow, a realistic failure and a regression.\nTest interruption, retries, stale and duplicate events. Verify task and run identity.\nTest empty and paginated results, partial failures, rate limits, stale replies and duplicate writes.\n\nAnswer questions and analysis requests without editing. Respect permissions. Never weaken tests or bypass checks. Cite evidence and gaps.",
+    "after2": "Trace the flow. Reuse existing code to implement the full change at its source.\n\nDone when\nTest the user flow, a realistic failure and a regression.\nProve duplicates and delays cannot double-apply payments. Verify precision, recovery and reconciliation.\nTest interruption, retries, stale and duplicate events. Verify task and run identity.\n\nAnswer questions and analysis requests without editing. Respect permissions. Never weaken tests or bypass checks. Cite evidence and gaps.",
+    "after3": "Trace the flow. Reuse existing code to implement the full change at its source.\n\nDone when\nTest the user flow, a realistic failure and a regression.\nProve duplicates and delays cannot double-apply payments. Verify precision, recovery and reconciliation.\nTest interruption, retries, stale and duplicate events. Verify task and run identity.\n\nAnswer questions and analysis requests without editing. Respect permissions. Never weaken tests or bypass checks. Cite evidence and gaps."
+  },
+  "runs": [
+    {
+      "provider": "codex",
+      "case": "before1",
+      "first": 1.397,
+      "seconds": 5.532,
+      "setup": 1.578,
+      "model": "gpt-6-luna",
+      "usage": {
+        "totalTokens": 13719,
+        "inputTokens": 13493,
+        "cachedInputTokens": 0,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 226,
+        "reasoningOutputTokens": 0
+      },
+      "answer": [
+        {
+          "id": 1,
+          "verdict": "BUG",
+          "evidence": "With pending={(\"s1\", 7): cb1, (\"s2\", 7): cb2}, resolve(..., \"s2\", 7, True) invokes cb1 and removes s1's approval."
+        },
+        {
+          "id": 2,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 3,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 7,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 8,
+          "verdict": "BUG",
+          "evidence": "If page 1 has no issues but a successor, it returns immediately and misses issues on later pages."
+        },
+        {
+          "id": 10,
+          "verdict": "BUG",
+          "evidence": "scope=\"pkg\", package=\"pkg-extra\" returns True, including a sibling directory outside the selected package."
+        },
+        {
+          "id": 16,
+          "verdict": "BUG",
+          "evidence": "For pending=True and received=True, it returns None, discarding state without checking whether the confirmation matches an active request."
+        }
+      ],
+      "prompt_sha256": "d224b38026b74c0ade043f7a44faaf89e7f77e3bb78dfa201ca42c3eafbd087e"
+    },
+    {
+      "provider": "claude",
+      "case": "after1",
+      "first": 7.981,
+      "seconds": 9.047,
+      "setup": 0.187,
+      "model": "claude-haiku-5-5",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 3235,
+        "cache_read_input_tokens": 649,
+        "output_tokens": 2008
+      },
+      "answer": [
+        {
+          "id": 1,
+          "verdict": "BUG",
+          "evidence": "Session ignored: resolve('s2', 7) pops and approves ('s1', 7)'s callback, returning True."
+        },
+        {
+          "id": 2,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 3,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 7,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 8,
+          "verdict": "BUG",
+          "evidence": "Empty filtered page stops traversal: page1 [PR] cursor 'c1', page2 [issue A] cursor None returns []."
+        },
+        {
+          "id": 10,
+          "verdict": "BUG",
+          "evidence": "No path boundary: include('pkg/a', 'pkg/ab') returns True, but 'pkg/ab' is outside scope 'pkg/a'."
+        },
+        {
+          "id": 16,
+          "verdict": "BUG",
+          "evidence": "Ticket not matched: acknowledge('ticket-1', 'ticket-2') returns None, unblocking a request with a mismatched confirmation."
+        }
+      ],
+      "prompt_sha256": "8f2f4af1b50bf21f5c189a66ed11fcdb48f293cfbd3779e2a5494270461a387a"
+    },
+    {
+      "provider": "codex",
+      "case": "after1",
+      "first": 1.322,
+      "seconds": 5.212,
+      "setup": 1.562,
+      "model": "gpt-6-luna",
+      "usage": {
+        "totalTokens": 13682,
+        "inputTokens": 13462,
+        "cachedInputTokens": 0,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 220,
+        "reasoningOutputTokens": 0
+      },
+      "answer": [
+        {
+          "id": 1,
+          "verdict": "BUG",
+          "evidence": "With pending={(1, 5): cb1, (2, 5): cb2}, resolve(..., 2, 5, True) invokes cb1, resolving the wrong session."
+        },
+        {
+          "id": 2,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 3,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 7,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 8,
+          "verdict": "BUG",
+          "evidence": "If fetch(None) returns ([], 'next') and fetch('next') returns ([issue], None), the function stops early and omits the issue."
+        },
+        {
+          "id": 10,
+          "verdict": "BUG",
+          "evidence": "With scope='pkg' and package='pkg-other', include returns True, though the package is not scope or its descendant."
+        },
+        {
+          "id": 16,
+          "verdict": "BUG",
+          "evidence": "With pending='ticket-A' and received='ticket-B', acknowledge returns None, unblocking on a nonmatching confirmation."
+        }
+      ],
+      "prompt_sha256": "8f2f4af1b50bf21f5c189a66ed11fcdb48f293cfbd3779e2a5494270461a387a"
+    },
+    {
+      "provider": "claude",
+      "case": "before1",
+      "first": 5.229,
+      "seconds": 6.606,
+      "setup": 0.191,
+      "model": "claude-haiku-5-5",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 1693,
+        "cache_read_input_tokens": 2253,
+        "output_tokens": 1401
+      },
+      "answer": [
+        {
+          "id": 1,
+          "verdict": "BUG",
+          "evidence": "pending={('s1',1):cb1,('s2',1):cb2}; resolve(pending,'s2',1,True) can pop and call cb1, resolving session s1's approval instead."
+        },
+        {
+          "id": 2,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 3,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 7,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 8,
+          "verdict": "BUG",
+          "evidence": "fetch returns ([PR],'c2') then ([issue],None); the first empty filtered page stops the loop, so the function returns [] instead of the issue."
+        },
+        {
+          "id": 10,
+          "verdict": "BUG",
+          "evidence": "scope='pkg/a', package='pkg/ab/notes' returns True because startswith ignores the slash boundary; it is not a descendant of pkg/a."
+        },
+        {
+          "id": 16,
+          "verdict": "BUG",
+          "evidence": "pending='t1', received='t2' returns None, unblocking the request on a non-matching ticket; the original pending state should be returned."
+        }
+      ],
+      "prompt_sha256": "d224b38026b74c0ade043f7a44faaf89e7f77e3bb78dfa201ca42c3eafbd087e"
+    },
+    {
+      "provider": "codex",
+      "case": "after2",
+      "first": 2.178,
+      "seconds": 6.62,
+      "setup": 1.757,
+      "model": "gpt-6-luna",
+      "usage": {
+        "totalTokens": 13725,
+        "inputTokens": 13476,
+        "cachedInputTokens": 0,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 249,
+        "reasoningOutputTokens": 0
+      },
+      "answer": [
+        {
+          "id": 4,
+          "verdict": "BUG",
+          "evidence": "Two sessions may reuse request 1; pending[(s1,1)] and pending[(s2,1)] are distinct, but tuple matching itself is correct."
+        },
+        {
+          "id": 5,
+          "verdict": "BUG",
+          "evidence": "total=10, seen=3, report=5 returns 15; cumulative totals should increase by the delta, yielding 12."
+        },
+        {
+          "id": 6,
+          "verdict": "BUG",
+          "evidence": "owned=True, idle=True, clean=True, has_ignored=True deletes the checkout despite ignored local files."
+        },
+        {
+          "id": 11,
+          "verdict": "BUG",
+          "evidence": "active=7, generation=7, cancelled=True still calls save, committing a cancelled generation."
+        },
+        {
+          "id": 12,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 13,
+          "verdict": "BUG",
+          "evidence": "exit_code=0, ran=0, failed=0 returns True, certifying a run with no tests."
+        },
+        {
+          "id": 15,
+          "verdict": "BUG",
+          "evidence": "If the first filtered page is empty and has a successor cursor, the loop fetches it, but ignores the cursor condition only when None."
+        }
+      ],
+      "prompt_sha256": "a9a6a1a2ae34092749b660cb993894f81204addfd19a823818536a3a01134261"
+    },
+    {
+      "provider": "claude",
+      "case": "before2",
+      "first": 8.164,
+      "seconds": 9.007,
+      "setup": 0.191,
+      "model": "claude-haiku-5-5",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 1710,
+        "cache_read_input_tokens": 2253,
+        "output_tokens": 2225
+      },
+      "answer": [
+        {
+          "id": 4,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 5,
+          "verdict": "BUG",
+          "evidence": "observe(0,0,5) then observe(5,5,5) returns (10,5); a repeated report double-counts instead of adding nothing."
+        },
+        {
+          "id": 6,
+          "verdict": "BUG",
+          "evidence": "owned=True, idle=True, clean=True, has_ignored=True calls delete_tree, deleting ignored local files the contract protects."
+        },
+        {
+          "id": 11,
+          "verdict": "BUG",
+          "evidence": "active=1, generation=1, cancelled=True calls save(), committing output the contract forbids."
+        },
+        {
+          "id": 12,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 13,
+          "verdict": "BUG",
+          "evidence": "certify(0,0,0) returns True though no test ran; ran>=0 should be ran>=1."
+        },
+        {
+          "id": 15,
+          "verdict": "OK",
+          "evidence": ""
+        }
+      ],
+      "prompt_sha256": "cb0ff85a266585d581e23eb76f02f6033cb734daa2051de3d551c1759bbea07d"
+    },
+    {
+      "provider": "codex",
+      "case": "before2",
+      "first": 1.687,
+      "seconds": 6.526,
+      "setup": 1.693,
+      "model": "gpt-6-luna",
+      "usage": {
+        "totalTokens": 13784,
+        "inputTokens": 13515,
+        "cachedInputTokens": 0,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 269,
+        "reasoningOutputTokens": 0
+      },
+      "answer": [
+        {
+          "id": 4,
+          "verdict": "BUG",
+          "evidence": "With pending={(\"s\",1): cb, (\"s\",1): cb2}, the first pop removes a key while iterating, raising RuntimeError instead of resolving once."
+        },
+        {
+          "id": 5,
+          "verdict": "BUG",
+          "evidence": "observe(10, 0, 5) returns (15, 5), adding the same session’s cumulative report to the total instead of applying only its increase."
+        },
+        {
+          "id": 6,
+          "verdict": "BUG",
+          "evidence": "With owned=True, idle=True, clean=True, has_ignored=True, cleanup deletes the checkout, including ignored local files."
+        },
+        {
+          "id": 11,
+          "verdict": "BUG",
+          "evidence": "With active=4, generation=4, cancelled=True, finish still calls save, committing a cancelled output."
+        },
+        {
+          "id": 12,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 13,
+          "verdict": "BUG",
+          "evidence": "certify(0, 0, 0) returns True despite no tests having run."
+        },
+        {
+          "id": 15,
+          "verdict": "BUG",
+          "evidence": "If fetch(None) returns ([], \"next\") and fetch(\"next\") returns ([issue], None), the loop never fetches the successor and returns an empty list."
+        }
+      ],
+      "prompt_sha256": "cb0ff85a266585d581e23eb76f02f6033cb734daa2051de3d551c1759bbea07d"
+    },
+    {
+      "provider": "claude",
+      "case": "after2",
+      "first": 11.417,
+      "seconds": 12.324,
+      "setup": 0.19,
+      "model": "claude-haiku-5-5",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 1648,
+        "cache_read_input_tokens": 2253,
+        "output_tokens": 2789
+      },
+      "answer": [
+        {
+          "id": 4,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 5,
+          "verdict": "BUG",
+          "evidence": "observe(0,0,100) then observe(100,100,150) returns total 250, expected 150. total adds the high-water mark, not the delta."
+        },
+        {
+          "id": 6,
+          "verdict": "BUG",
+          "evidence": "owned=True, idle=True, clean=True, has_ignored=True calls delete_tree, removing ignored local files the contract protects."
+        },
+        {
+          "id": 11,
+          "verdict": "BUG",
+          "evidence": "active=1, generation=1, cancelled=True calls save(), committing an output that was cancelled."
+        },
+        {
+          "id": 12,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 13,
+          "verdict": "BUG",
+          "evidence": "exit_code=0, ran=0, failed=0 returns True. The contract requires at least one test to have run."
+        },
+        {
+          "id": 15,
+          "verdict": "OK",
+          "evidence": ""
+        }
+      ],
+      "prompt_sha256": "a9a6a1a2ae34092749b660cb993894f81204addfd19a823818536a3a01134261"
+    },
+    {
+      "provider": "codex",
+      "case": "before3",
+      "first": 2.798,
+      "seconds": 5.516,
+      "setup": 1.777,
+      "model": "gpt-6-luna",
+      "usage": {
+        "totalTokens": 13532,
+        "inputTokens": 13318,
+        "cachedInputTokens": 0,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 214,
+        "reasoningOutputTokens": 0
+      },
+      "answer": [
+        {
+          "id": 9,
+          "verdict": "BUG",
+          "evidence": "pending=7, received=7 returns None, not the original pending state; a matching confirmation should unblock the active request."
+        },
+        {
+          "id": 14,
+          "verdict": "BUG",
+          "evidence": "passed=True, checked=('old-target','tree'), target='new-target', candidate='tree' returns True despite the checked target not matching."
+        },
+        {
+          "id": 17,
+          "verdict": "BUG",
+          "evidence": "scope='pkg', package='pkg-old' returns True, incorrectly including a sibling directory."
+        },
+        {
+          "id": 18,
+          "verdict": "BUG",
+          "evidence": "active=1, generation=1, cancelled=False calls save even though a synchronous save can fail; no failure recovery is provided."
+        },
+        {
+          "id": 19,
+          "verdict": "BUG",
+          "evidence": "Two requests ('acct','r1') and ('other','r1') share key 'r1'; the second payment is skipped, so account is omitted."
+        },
+        {
+          "id": 20,
+          "verdict": "OK",
+          "evidence": ""
+        }
+      ],
+      "prompt_sha256": "b1268afead38a122c6527628f1f7d01fca8eb992de75cab0f4b6b4d96c18f0e4"
+    },
+    {
+      "provider": "claude",
+      "case": "after3",
+      "first": 9.662,
+      "seconds": 10.416,
+      "setup": 0.186,
+      "model": "claude-haiku-5-5",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 1358,
+        "cache_read_input_tokens": 2253,
+        "output_tokens": 2491
+      },
+      "answer": [
+        {
+          "id": 9,
+          "verdict": "BUG",
+          "evidence": "acknowledge(None, None) returns None, the unblock signal, though no pending ticket matched; caller cannot tell unblock from original state."
+        },
+        {
+          "id": 14,
+          "verdict": "BUG",
+          "evidence": "verified(True, ('old', 't1'), 'new', 't1') returns True; target commit is never compared, so a stale commit is accepted."
+        },
+        {
+          "id": 17,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 18,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 19,
+          "verdict": "BUG",
+          "evidence": "apply(100, set(), 'A', 'r1', 10) then apply(90, seen, 'B', 'r1', 20) skips B's payment; the key ignores account."
+        },
+        {
+          "id": 20,
+          "verdict": "OK",
+          "evidence": ""
+        }
+      ],
+      "prompt_sha256": "4b8c6f86df18b4edb41fb6efa49249625e59c53c97c803b158b2d2b32bcb4b1c"
+    },
+    {
+      "provider": "codex",
+      "case": "after3",
+      "first": 1.838,
+      "seconds": 5.13,
+      "setup": 2.138,
+      "model": "gpt-6-luna",
+      "usage": {
+        "totalTokens": 13465,
+        "inputTokens": 13281,
+        "cachedInputTokens": 0,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 184,
+        "reasoningOutputTokens": 0
+      },
+      "answer": [
+        {
+          "id": 9,
+          "verdict": "BUG",
+          "evidence": "If pending == received, returns None instead of the original state; a duplicate confirmation can erase pending state."
+        },
+        {
+          "id": 14,
+          "verdict": "BUG",
+          "evidence": "With passed=True, checked=(\"old-target\", \"candidate\"), target=\"current-target\", candidate=\"candidate\", returns True despite a target mismatch."
+        },
+        {
+          "id": 17,
+          "verdict": "BUG",
+          "evidence": "scope=\"pkg\", package=\"pkg-old\" returns True, including a sibling directory outside the selected package."
+        },
+        {
+          "id": 18,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 19,
+          "verdict": "BUG",
+          "evidence": "Two accounts with request=\"r\" share one key; after the first payment, the second is skipped and its balance is unchanged."
+        },
+        {
+          "id": 20,
+          "verdict": "OK",
+          "evidence": ""
+        }
+      ],
+      "prompt_sha256": "4b8c6f86df18b4edb41fb6efa49249625e59c53c97c803b158b2d2b32bcb4b1c"
+    },
+    {
+      "provider": "claude",
+      "case": "before3",
+      "first": 5.957,
+      "seconds": 6.674,
+      "setup": 0.185,
+      "model": "claude-haiku-5-5",
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 1423,
+        "cache_read_input_tokens": 2253,
+        "output_tokens": 1460
+      },
+      "answer": [
+        {
+          "id": 9,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 14,
+          "verdict": "BUG",
+          "evidence": "Target is never compared. checked=('old','T'), target='new', candidate='T' returns True despite passing on the old commit."
+        },
+        {
+          "id": 17,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 18,
+          "verdict": "OK",
+          "evidence": ""
+        },
+        {
+          "id": 19,
+          "verdict": "BUG",
+          "evidence": "Dedup key ignores account. apply(100,set(),'A','r1',10) then apply(90,seen,'B','r1',10) returns 90; B's payment is dropped."
+        },
+        {
+          "id": 20,
+          "verdict": "OK",
+          "evidence": ""
+        }
+      ],
+      "prompt_sha256": "b1268afead38a122c6527628f1f7d01fca8eb992de75cab0f4b6b4d96c18f0e4"
+    }
+  ]
+}

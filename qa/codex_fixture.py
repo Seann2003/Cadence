@@ -77,6 +77,13 @@ if goal == "accept" or opts.get("model"):
     assert turn["effort"] == "high"
 send(id=4,result={"turn": {"id":"turn"}})
 base = {"threadId":thread,"turnId":"turn"}
+if goal.startswith("parallel-probe-"):
+    # Model a fixed wait, with a distinct result for each independent workspace.
+    time.sleep(0.15)
+    send(method="thread/tokenUsage/updated",params={**base,"tokenUsage":{"total":{"totalTokens":15}}})
+    send(method="item/completed",params={**base,"item":{"id":"msg","type":"agentMessage","text":goal,"phase":"final_answer"}})
+    send(method="turn/completed",params={"threadId":thread,"turn":{"id":"turn","status":"completed"}})
+    sys.exit()
 if goal in ("steer", "reject"):
     for target, tid in [("child", "turn"), (thread, "stale"), (thread, "turn")]:
         text = "Live progress " if target == thread and tid == "turn" else "private "

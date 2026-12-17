@@ -1,5 +1,5 @@
 use crate::{
-    workspace::{checkout_root, git, head},
+    workspace::{checkout_root, git},
     Result,
 };
 use std::{fs, path::Path};
@@ -130,25 +130,61 @@ pub fn git_marker(path: &Path) -> Result<Option<fs::FileType>> {
 }
 
 pub fn local_stamp(repo: &str) -> Result<Option<String>> {
+    Ok(match location(repo)? {
+        Location::Local(stamp) => Some(stamp),
+        Location::Git(_) => None,
+    })
+}
+
+pub enum Location {
+    Local(String),
+    Git(std::path::PathBuf),
+}
+
+pub fn location(repo: &str) -> Result<Location> {
     let path = Path::new(repo);
     if folder_path(path)? != repo {
         return Err("Project moved. Select its folder again.".into());
     }
     if git_marker(path)?.is_some() {
-        if checkout_root(path)? != repo {
-            return Err("Select the Git project root.".into());
-        }
-        match head(repo) {
-            Ok(_) => return Ok(None),
+        // Verify the root and commit and resolve the common directory in the
+        // same Git process. Never reuse a previous turn's filesystem identity.
+        match git(
+            path,
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--show-toplevel",
+                "--git-common-dir",
+                "--verify",
+                "HEAD^{commit}",
+            ],
+        ) {
+            Ok(result) => {
+                let mut lines = result.split('\n');
+                let (Some(root), Some(common), Some(commit), None) =
+                    (lines.next(), lines.next(), lines.next(), lines.next())
+                else {
+                    return Err("Ambiguous Git metadata.".into());
+                };
+                if Path::new(root).canonicalize().map_err(crate::err)? != path
+                    || !Path::new(common).is_absolute()
+                    || commit.is_empty()
+                {
+                    return Err("Select the Git project root.".into());
+                }
+                return Ok(Location::Git(common.into()));
+            }
             // An unborn branch in an empty repository has no base for a worktree.
             // A broken HEAD or other Git failure must not enable direct edits.
             Err(_)
-                if git(path, &["symbolic-ref", "HEAD"])?.starts_with("refs/heads/")
+                if checkout_root(path)? == repo
+                    && git(path, &["symbolic-ref", "HEAD"])?.starts_with("refs/heads/")
                     && git(path, &["rev-list", "--all", "--max-count=1"])?.is_empty() => {}
             Err(e) => return Err(e),
         }
     }
-    crate::cleanup::identity(path).map(Some)
+    crate::cleanup::identity(path).map(Location::Local)
 }
 
 pub fn check_files(files: &str) -> Result<Vec<String>> {
@@ -252,7 +288,7 @@ mod tests {
         let path = Path::new(&repo);
         git(path, &["init", "-b", "main"]).unwrap();
         assert!(local_stamp(&repo).unwrap().is_some());
-        assert!(head(&repo).is_err());
+        assert!(crate::workspace::head(&repo).is_err());
         let repo = test_repository(tmp.path());
         let path = Path::new(&repo);
         git(path, &["symbolic-ref", "HEAD", "refs/heads/missing"]).unwrap();

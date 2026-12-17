@@ -138,12 +138,14 @@ export function BriefEditor({
   goal,
   context,
   readOnly,
+  helpers,
   form,
 }: {
   mode: Engineering;
   goal: string;
   context: Context;
   readOnly: boolean;
+  helpers: boolean;
   form: React.RefObject<HTMLTextAreaElement | null>;
 }) {
   const [custom, setCustom] = useState<string>();
@@ -160,6 +162,7 @@ export function BriefEditor({
     manifest,
     readOnly,
     constraints,
+    helpers,
   );
   return (
     <div className="engineering">

@@ -362,6 +362,14 @@ impl Db {
             Self::task_row,
         )
     }
+    pub fn linked_tasks(&self, source: &str) -> Sql<Vec<Task>> {
+        let mut stmt = self.0.prepare_cached(&format!(
+            "{} JOIN task_links ON target=tasks.id WHERE source=?",
+            Self::TASK_COLUMNS
+        ))?;
+        let rows = stmt.query_map([source], Self::task_row)?;
+        rows.collect()
+    }
     pub fn local_stamp(&self, repo: &str) -> Sql<Option<String>> {
         self.0
             .query_row(

@@ -127,6 +127,7 @@ export function brief(
   manifest: string,
   readOnly: boolean,
   constraints = "",
+  helpers = false,
 ) {
   if (mode === "Quick") return goal;
   const method = {
@@ -146,6 +147,8 @@ export function brief(
       (readOnly
         ? "Inspect only. Identify the current behavior, risks and checks needed. Do not change files."
         : method),
+    helpers &&
+      "Use helpers only for independent work that saves time. Split by ownership, run in parallel, share concise findings and evidence, then verify together. Avoid duplicate work and overlapping edits.",
     constraints.trim() && "Constraints and paths\n" + constraints.trim(),
     manifest && "Selected project manifest\n" + JSON.stringify(manifest),
     notes.trim() && "Project guidance\n" + notes.trim(),

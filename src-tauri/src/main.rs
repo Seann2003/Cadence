@@ -4,6 +4,8 @@ mod claude;
 mod cleanup;
 mod code_progress;
 mod communication;
+#[cfg(test)]
+mod communication_qa;
 mod dictation;
 mod git_panel;
 mod github;
@@ -1051,7 +1053,9 @@ fn submit_run(
         )? {
             store::Enqueued::Duplicate => return Ok(None),
             store::Enqueued::Queued => None,
-            store::Enqueued::NeedsTitle => Some((id.clone(), prompt.clone())),
+            store::Enqueued::NeedsTitle => {
+                ask::needs_rewrite(&prompt).then(|| (id.clone(), prompt.clone()))
+            }
         };
         live.insert(id.clone(), Live::new(tx));
     }

@@ -3,7 +3,7 @@ use crate::{
     provider::{Input, Session},
     recovery,
     store::{redact, Db, Task},
-    workspace, Result,
+    Result,
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -30,14 +30,10 @@ pub fn validate_mode(mode: &str) -> Result<()> {
 
 fn identity(repo: &str) -> Result<String> {
     let root = Path::new(repo);
-    if let Some(stamp) = crate::projects::local_stamp(repo)? {
-        return Ok(format!("folder/{stamp}"));
-    }
-    let common = workspace::git(
-        root,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
-    let common = Path::new(&common).canonicalize().map_err(err)?;
+    let common = match crate::projects::location(repo)? {
+        crate::projects::Location::Local(stamp) => return Ok(format!("folder/{stamp}")),
+        crate::projects::Location::Git(path) => path.canonicalize().map_err(err)?,
+    };
     Ok(format!(
         "{}/{}/{}",
         cleanup::identity(root)?,
@@ -127,22 +123,36 @@ pub fn save(db: &Db, repo: &str, p: &Policy, approve_setup: bool) -> Result<()> 
     Ok(())
 }
 
-// Consent captured at submission must still match when a slot becomes available.
-pub fn authorize(db: &Db, t: &Task, expected: &Option<Policy>, setup_only: bool) -> Result<()> {
-    let p = stored(db, &t.repo)?;
-    if p != *expected
-        || p.as_ref()
-            .is_some_and(|v| identity(&t.repo).as_ref() != Ok(&v.identity))
+/// A fresh identity check for one operation. Never reuse across turns.
+pub fn verified(db: &Db, repo: &str) -> Result<Option<Policy>> {
+    let p = stored(db, repo)?;
+    if p.as_ref()
+        .is_some_and(|v| identity(repo).as_ref() != Ok(&v.identity))
     {
         return Err(
             "Project or permissions changed. Review project settings before retrying.".into(),
         );
     }
-    if !setup_only
-        && crate::harness::get(&t.provider)?.needs_grant
-        && !p.is_some_and(|v| v.claude_trusted)
-    {
+    Ok(p)
+}
+
+pub fn require_grant(provider: &str, policy: Option<&Policy>) -> Result<()> {
+    if crate::harness::get(provider)?.needs_grant && !policy.is_some_and(|v| v.claude_trusted) {
         return Err("Review Claude access in Project settings before sending.".into());
+    }
+    Ok(())
+}
+
+// Consent captured at submission must still match when a slot becomes available.
+pub fn authorize(db: &Db, t: &Task, expected: &Option<Policy>, setup_only: bool) -> Result<()> {
+    let p = verified(db, &t.repo)?;
+    if &p != expected {
+        return Err(
+            "Project or permissions changed. Review project settings before retrying.".into(),
+        );
+    }
+    if !setup_only {
+        require_grant(&t.provider, p.as_ref())?;
     }
     Ok(())
 }
@@ -213,6 +223,7 @@ pub async fn setup(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace;
     use std::{collections::HashMap, fs, sync::Mutex};
     fn repo_at(path: &Path) {
         fs::create_dir(path).unwrap();
