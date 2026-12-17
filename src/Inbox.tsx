@@ -1,3 +1,4 @@
+import { Dropdown } from "./Dropdown";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -374,31 +375,27 @@ export function WorkspaceInbox({
             {name}
           </button>
         ))}
-        <select
-          aria-label="Inbox filter"
+        <Dropdown
+          label="Inbox filter"
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        >
-          {[
+          onChange={setFilter}
+          options={[
             "All",
             "Assigned to me",
             ...(pull ? ["Review requested"] : []),
             "Authored by me",
             "Unread in Cadence",
-          ].map((f) => (
-            <option key={f}>{f}</option>
-          ))}
-        </select>
-        <select
-          aria-label="Repository filter"
+          ].map((value) => ({ value, label: value }))}
+        />
+        <Dropdown
+          label="Repository filter"
           value={origin}
-          onChange={(e) => choose(e.target.value)}
-        >
-          <option value="">All repositories</option>
-          {feed.groups.map((g) => (
-            <option key={g.origin}>{g.origin}</option>
-          ))}
-        </select>
+          onChange={choose}
+          options={[
+            { value: "", label: "All repositories" },
+            ...feed.groups.map((g) => ({ value: g.origin, label: g.origin })),
+          ]}
+        />
         <input
           className="grow"
           aria-label="Search workspace"

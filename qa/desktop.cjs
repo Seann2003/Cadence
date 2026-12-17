@@ -45,7 +45,7 @@ const { chromium } = require("playwright"),
       }));
       window.__TAURI_INTERNALS__ = {
         transformCallback: (cb) => {
-          window.onChange = cb;
+          window.onChange ??= cb;
           return 0;
         },
         invoke: async (cmd, body) => {
@@ -85,6 +85,50 @@ const { chromium } = require("playwright"),
             case "mark_read":
               state.tasks.find((t) => t.id === body.id).unread = false;
               window.readTask = body.id;
+              return;
+            case "agent_release":
+              return body.provider === "codex" ? "0.178.0" : "2.1.351";
+            case "update_agent":
+              if (!body.confirmed) throw "No confirmation";
+              (window.updated ??= []).push(body.provider);
+              if (body.provider === "claude") throw "Signature check failed";
+              state.provider = body.release;
+              return;
+            case "code_progress":
+              if (body.id !== t.id) throw "Wrong task";
+              window.progressReads = (window.progressReads ?? 0) + 1;
+              return {
+                files: [
+                  {
+                    path: "src/retry.ts",
+                    added: 1,
+                    removed: 1,
+                    kind: "Changed",
+                  },
+                  {
+                    path: "src/test.ts",
+                    added: null,
+                    removed: null,
+                    kind: "New",
+                  },
+                ],
+                selected: body.file || "src/retry.ts",
+                patch:
+                  body.file === "src/test.ts"
+                    ? "+expect(retry).toPass()"
+                    : "@@ -1 +1 @@\n-const limit = 1;\n+const limit = 3;",
+              };
+            case "record_prompt":
+              window.mic = body.channel;
+              if (window.micDenied) throw "Microphone disabled";
+              body.channel.onmessage({
+                phase: "recording",
+                text: "Testing voice",
+              });
+              return;
+            case "finish_prompt":
+              if (body.discard) window.discards = (window.discards ?? 0) + 1;
+              window.mic.onmessage({ phase: "done", text: "Spoken prompt" });
               return;
             case "verify_providers":
               window.providerCheck = true;
@@ -729,6 +773,24 @@ const { chromium } = require("playwright"),
       ),
     );
     await shot("home");
+    await click("Agent updates");
+    const updates = p.getByRole("dialog");
+    await updates.getByText(/0.178.0/).waitFor();
+    await updates.getByRole("checkbox", { name: /Codex/ }).check();
+    await updates.getByRole("checkbox", { name: /Claude/ }).check();
+    await click("Review updates");
+    await shot("updates");
+    await click("Cancel");
+    assert.equal(await p.evaluate(() => window.updated), undefined);
+    await click("Review updates");
+    await click("Update");
+    await updates.getByText("Signature check failed").waitFor();
+    await updates.getByText("Installed and verified").waitFor();
+    assert.deepEqual(await p.evaluate(() => window.updated), [
+      "codex",
+      "claude",
+    ]);
+    await p.keyboard.press("Escape");
     await p
       .getByRole("button", { name: "Add project", exact: true })
       .last()
@@ -759,6 +821,26 @@ const { chromium } = require("playwright"),
     const draft = p.locator("textarea");
     const original = await draft.inputValue();
     await draft.evaluate((el) => el.setSelectionRange(2, 5));
+    await click("Record prompt");
+    await p.getByText("Testing voice").waitFor();
+    await shot("recording");
+    assert.ok(
+      await p
+        .getByRole("button", { name: "Review before sending" })
+        .isDisabled(),
+    );
+    await click("Discard recording");
+    assert.equal(await draft.inputValue(), original);
+    await click("Record prompt");
+    await click("Stop recording");
+    assert.equal(
+      await draft.inputValue(),
+      original.slice(0, 2) + "Spoken prompt" + original.slice(5),
+    );
+    await draft.fill(original);
+    await draft.evaluate((el) => el.setSelectionRange(2, 5));
+    await p.evaluate(() => (window.micDenied = true));
+    await click("Record prompt");
     await click("Start macOS Dictation");
     await p.getByText("Use the macOS Dictation shortcut.").waitFor();
     await p
@@ -798,30 +880,62 @@ const { chromium } = require("playwright"),
     const dialog = p.getByRole("dialog");
     const action = (name) =>
       dialog.getByRole("button", { name, exact: true }).first().click();
+    const dropdown = (name) => p.getByRole("combobox", { name, exact: true });
+    const option = (label) =>
+      p.getByRole("option", { name: label, exact: typeof label === "string" });
+    async function choose(name, label) {
+      await dropdown(name).click();
+      await option(label).click();
+    }
     async function modeCheck(initial, provider) {
-      await click(initial);
-      await dialog.locator("select[name=mode]").selectOption("auto");
-      await dialog
+      const trigger = dropdown("Chat permissions");
+      assert.equal(await trigger.innerText(), initial);
+      await trigger.click();
+      const list = p.getByRole("listbox");
+      await list.waitFor();
+      assert.equal(await list.getByRole("option").count(), 5);
+      await list
         .getByText(
-          provider === "claude" ? /validated edits/ : /sandboxed commands/,
+          provider === "claude"
+            ? /edit files in this workspace without asking/
+            : /sandboxed commands/,
         )
         .waitFor();
-      await action("Save permissions");
-      await click("Auto");
-      await dialog.locator("select[name=mode]").selectOption("dangerous");
-      await action("Save permissions");
+      await shot("permissions-" + provider);
+      await p.keyboard.press("Escape");
+      await list.waitFor({ state: "hidden" });
+      assert.equal(await trigger.innerText(), initial);
+      await choose("Chat permissions", /^Auto/);
+      await trigger.getByText("Auto").waitFor();
+      await choose("Chat permissions", /^Full access/);
+      await action("Allow full access");
       assert.equal(await p.evaluate(() => window.modeChange.mode), "auto");
+      await action("Cancel");
+      assert.equal(await trigger.innerText(), "Auto");
+      await choose("Chat permissions", /^Full access/);
       await dialog.getByRole("checkbox").check();
-      await action("Save permissions");
-      await click("Dangerous");
+      await action("Allow full access");
+      await trigger.getByText("Full access").waitFor();
       assert.equal(
         await p.evaluate(() => window.modeChange.confirmDanger),
         true,
       );
-      await dialog.locator("select[name=mode]").selectOption("supervised");
-      await action("Save permissions");
-      await dialog.waitFor({ state: "hidden" });
+      await choose("Chat permissions", /^Read-only/);
+      await trigger.getByText("Read-only").waitFor();
+      await choose("Chat permissions", /^Use project default/);
+      await p.waitForFunction(() => window.modeChange.mode === null);
+      assert.equal(await trigger.innerText(), initial);
+      await choose("Chat permissions", /^Supervised/);
+      await p.waitForFunction(() => window.modeChange.mode === "supervised");
     }
+    await chooseModel.click();
+    await p
+      .locator(".modelPanel")
+      .getByRole("button", { name: "Supervised" })
+      .click();
+    await option(/^Full access/).waitFor();
+    await p.keyboard.press("Escape");
+    await p.getByRole("listbox").waitFor({ state: "hidden" });
     await modeCheck("Supervised", "codex");
     await shot("composer");
     await click("Commit & push");
@@ -838,7 +952,7 @@ const { chromium } = require("playwright"),
       "snapshot",
     );
     await action("Branches");
-    await dialog.getByLabel("Git checkout").selectOption("project");
+    await choose("Git checkout", "Project checkout");
     await action("Switch");
     await action("Confirm switch branch");
     await p.waitForFunction(
@@ -855,6 +969,11 @@ const { chromium } = require("playwright"),
     );
     await action("Pull requests");
     await action("New pull request");
+    const head = dialog.getByRole("combobox", { name: "Head branch" });
+    await head.fill("fi");
+    await option("fix").click();
+    assert.equal(await head.inputValue(), "fix");
+    await head.fill("unlisted-branch");
     await dialog.getByLabel("Title", { exact: true }).fill("Test draft");
     await dialog.getByLabel("Create as draft").check();
     await action("Review pull request");
@@ -863,7 +982,8 @@ const { chromium } = require("playwright"),
       () =>
         window.githubWrite?.kind === "create_pull" &&
         window.githubWrite.draft &&
-        window.githubWrite.base === "main",
+        window.githubWrite.base === "main" &&
+        window.githubWrite.head === "unlisted-branch",
     );
     await dialog.getByText("Fix retries").click();
     await action("Files");
@@ -876,11 +996,13 @@ const { chromium } = require("playwright"),
     await action("Approve");
     await action("Confirm Approve");
     await p.waitForFunction(() => window.githubWrite?.event === "APPROVE");
+    await choose("Merge method", "Rebase");
     await action("Merge PR");
     await action("Confirm merge PR");
     await p.waitForFunction(
       () =>
         window.githubWrite?.kind === "merge" &&
+        window.githubWrite.method === "rebase" &&
         window.githubWrite.sha === "a".repeat(40),
     );
     await action("Issues");
@@ -914,8 +1036,7 @@ const { chromium } = require("playwright"),
       .fill("[apps/web] web only\n[api] api only");
     await dialog.getByLabel("Local check command").fill("npm test");
     await click("Save project guide");
-    const mode = p.getByLabel("Engineering mode");
-    await mode.selectOption("Quick");
+    await choose("Engineering mode", /^Quick/);
     await p.fill("textarea", "Please check local indexes.");
     await p.keyboard.press("Enter");
     const codexHelpers = dialog.getByLabel(
@@ -932,13 +1053,11 @@ const { chromium } = require("playwright"),
       "Please check local indexes.",
     );
     await p.keyboard.press("Escape");
-    await mode.selectOption("Thorough");
+    await choose("Engineering mode", /^Thorough/);
     await p.focus(".composer textarea");
     await p.keyboard.press("Enter");
     await dialog.getByText("Edit criteria and project context").click();
-    await dialog
-      .getByLabel("Package context")
-      .selectOption("apps/web/package.json");
+    await choose("Package context", "apps/web/package.json");
     await dialog
       .getByRole("textbox", { name: "Done when" })
       .fill("No duplicates after retry.");
@@ -982,6 +1101,14 @@ const { chromium } = require("playwright"),
     await p.keyboard.press("Escape");
     await report.waitFor({ state: "hidden" });
     assert.ok(await agents.evaluate((el) => el === document.activeElement));
+    await p.getByRole("button", { name: /Code progress/ }).click();
+    await dialog.getByText("+const limit = 3;").waitFor();
+    await dialog.getByRole("button", { name: /src\/test.ts/ }).click();
+    await dialog.getByText("+expect(retry).toPass()").waitFor();
+    await p.waitForFunction(() => window.progressReads >= 3);
+    await shot("progress");
+    await p.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     await click("Allow once");
     await p.getByRole("button", { name: "Usage overview" }).click();
     await p.getByRole("button", { name: /Task tokens/ }).click();
@@ -1085,7 +1212,7 @@ const { chromium } = require("playwright"),
     await p.waitForSelector(".worklog p");
     assert.ok((await p.innerText(".worklog")).includes("retry.ts"));
     await click("Task messages");
-    await dialog.getByLabel("Destination").selectOption("Add loading states");
+    await choose("Destination", /Add loading states/);
     await dialog.getByLabel("Share final replies with this task").check();
     await dialog.getByLabel("One-time update").fill("Please check the loader.");
     await shot("task-messages");
@@ -1171,8 +1298,23 @@ const { chromium } = require("playwright"),
     await click("Project settings");
     await p.getByLabel("Trust Claude Code").check();
     await p.getByLabel("Allow cross-provider review").check();
-    await p.getByLabel("Parallel agents in this project").selectOption("2");
-    await p.getByLabel("Default permissions").selectOption("read-only");
+    await choose("Parallel agents in this project", "2");
+    await dropdown("Default permissions").click();
+    await option("Read-only").waitFor();
+    await shot("project-permissions");
+    await p.keyboard.press("Escape");
+    await p.getByRole("listbox").waitFor({ state: "hidden" });
+    assert.ok(await dialog.isVisible());
+    await dropdown("Default permissions").press("Enter");
+    await option("Read-only").waitFor();
+    await p.locator("[role=option]:focus").waitFor();
+    await p.keyboard.press("End");
+    await p
+      .locator("[role=option]:focus")
+      .filter({ hasText: "Read-only" })
+      .waitFor();
+    await p.keyboard.press("Enter");
+    await dropdown("Default permissions").getByText("Read-only").waitFor();
     const command = p.getByLabel("Worktree setup");
     await command.fill("npm ci");
     const save = p.getByRole("button", { name: "Save project settings" });
@@ -1194,13 +1336,18 @@ const { chromium } = require("playwright"),
     );
     await click("Review changes");
     await click("Ask reviewer");
-    await p.getByRole("combobox", { name: "Reviewer" }).selectOption("claude");
+    await choose("Reviewer", /^Claude/);
     await click("Send patch for review");
     await p.waitForFunction(
       () => window.review?.reviewer.provider === "claude",
     );
+    await p.evaluate(() => (window.micDenied = false));
+    await click("Record prompt");
+    await p.getByText("Testing voice").waitFor();
     await p.keyboard.press("Meta+n");
     await p.getByText("Ready in Atlas").waitFor();
+    await p.waitForFunction(() => window.discards === 2);
+    assert.equal(await draft.inputValue(), "");
     await chooseModel.click();
     await click("Claude models");
     await p.getByRole("button", { name: "Sonnet", exact: true }).click();
@@ -1222,7 +1369,7 @@ const { chromium } = require("playwright"),
     await dialog.getByText("Fix retries").waitFor();
     await shot("github-small");
     await p.keyboard.press("Escape");
-    await mode.selectOption("Debug");
+    await choose("Engineering mode", /^Debug/);
     await p.getByLabel("Message Claude").fill("Check settings");
     await p.keyboard.press("Enter");
     await p.getByText("npm test", { exact: true }).waitFor();
@@ -1388,23 +1535,23 @@ const { chromium } = require("playwright"),
     await dialog.getByText("CI success").waitFor();
     await dialog.getByText("Conflicts").waitFor();
     await shot("workspace-inbox");
-    await dialog.getByLabel("Inbox filter").selectOption("Review requested");
+    await choose("Inbox filter", "Review requested");
     assert.equal(await dialog.getByText("Handle retry timeouts").count(), 0);
-    await dialog.getByLabel("Inbox filter").selectOption("Authored by me");
+    await choose("Inbox filter", "Authored by me");
     assert.equal(
       await dialog.getByText("Improve keyboard navigation").count(),
       0,
     );
     await dialog.getByRole("button", { name: /Load more/ }).click();
     await dialog.getByText("Older change").waitFor();
-    await dialog.getByLabel("Inbox filter").selectOption("All");
+    await choose("Inbox filter", "All");
     await action("Closed");
     await dialog.getByText("Archived change").first().waitFor();
     await action("Open");
     await dialog.getByText("Handle retry timeouts").click();
     await dialog.getByText("team/api #7").waitFor();
     await action("← All pull requests");
-    await dialog.getByLabel("Inbox filter").selectOption("Unread in Cadence");
+    await choose("Inbox filter", "Unread in Cadence");
     assert.equal(await dialog.getByText("Handle retry timeouts").count(), 0);
     await dialog.getByText("Improve keyboard navigation").waitFor();
     await p.keyboard.press("Escape");
@@ -1416,11 +1563,11 @@ const { chromium } = require("playwright"),
     );
     await click("Issues");
     await dialog.getByText("Fix keyboard shortcut").waitFor();
-    await dialog.getByLabel("Inbox filter").selectOption("Assigned to me");
+    await choose("Inbox filter", "Assigned to me");
     assert.equal(await dialog.getByText("Fix keyboard shortcut").count(), 0);
     await dialog.getByText("Report timeout").waitFor();
-    await dialog.getByLabel("Inbox filter").selectOption("All");
-    await dialog.getByLabel("Repository filter").selectOption("team/web");
+    await choose("Inbox filter", "All");
+    await choose("Repository filter", "team/web");
     await p.setViewportSize({ width: 760, height: 560 });
     await shot("workspace-small");
     await p.evaluate(() => (window.failWeb = true));

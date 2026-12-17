@@ -12,6 +12,7 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs && cd src-tauri && cargo test --release"
   },
   "dependencies": {
+    "@base-ui/react": "^1.9.0",
     "@tabler/icons-react": "^3.59.0",
     "@tauri-apps/api": "2.12.5",
     "react": "^19.3.1",

@@ -249,11 +249,8 @@ header {
   gap: 12px;
   border-bottom: 0;
 }
-aside header {
-  border-bottom: 0;
-  gap: 15px;
-}
 .brand {
+  padding: 2px 7px 6px;
   font-weight: 600;
   letter-spacing: -0.02em;
   font-size: 17px;
@@ -677,13 +674,10 @@ body {
   --sidebar: clamp(220px, 23vw, 290px);
   --gutter: clamp(22px, 4vw, 80px);
 }
-aside header {
-  padding-left: 84px;
-}
 header .grow {
   height: 100%;
 }
-header .brand,
+.brand svg,
 header span {
   pointer-events: none;
 }
@@ -1137,16 +1131,6 @@ dialog.modal-content:has(.projects) {
   border-top: 1px solid var(--edge);
   padding-top: 14px;
 }
-dialog select {
-  color: var(--ink);
-  background: var(--paper);
-  border: 1px solid var(--edge);
-  padding: 8px;
-  margin-top: 7px;
-  border-radius: 7px;
-  width: 100%;
-  font: inherit;
-}
 .reviewActions {
   display: flex;
   flex-wrap: wrap;
@@ -1317,7 +1301,8 @@ dialog select {
   }
 }
 
-dialog .settings .choice {
+dialog .settings .choice,
+dialog form > .choice {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -1343,7 +1328,4 @@ dialog .choice input {
 .taskOptions label {
   margin: 0;
   min-width: 0;
-}
-.taskOptions select {
-  font-size: 14px;
 }

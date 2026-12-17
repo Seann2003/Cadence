@@ -37,6 +37,14 @@ cargo test --release --offline --manifest-path src-tauri/Cargo.toml --bin cadenc
 
 The embedded checks passed on Apple Silicon using Codex 0.177.4 and Claude Code 2.1.346 with the pin deliberately set to a mismatch in the test. An earlier run under load timed out. The Codex probe now allows 25 seconds per operation within the 90-second overall check. Repeated release runs passed. The tests simulated an upgrade with the installed binaries and did not install a different release.
 
+## Cadence-managed installations
+
+**Agent updates** checks stable versions on demand. The installer streams the exact native Apple Silicon executable from the official npm package into a temporary file. It checks the vendor, offline behavior, reported version and digest before an atomic rename. The original terminal CLI is untouched. To verify the download and install path using disposable folders, run the following test. It downloads both agents and uses synthetic offline controls.
+
+```sh
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml --bin cadence updates::tests::verify_downloads -- --ignored --nocapture
+```
+
 ## Coverage and limits
 
 - A private copy must satisfy the vendor's Apple Developer ID team and signing

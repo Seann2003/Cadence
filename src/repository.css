@@ -95,7 +95,7 @@ dialog.modal-content:has(.repository) {
   border: 1px solid var(--line);
   border-radius: 8px;
 }
-.repository select {
+.repository .dropdown {
   width: auto;
   max-width: 50%;
   margin: 0;
@@ -149,7 +149,7 @@ dialog.modal-content:has(.repository) {
     padding-block: 4px;
   }
 }
-.repository .repoTitle select {
+.repository .repoTitle .dropdown {
   margin-left: auto;
 }
 .repository .repoBody > .btn {
@@ -203,7 +203,7 @@ dialog.modal-content:has(.repository) {
 .inboxGroup .btn {
   justify-self: start;
 }
-.repository .repoTabs select {
+.repository .repoTabs .dropdown {
   max-width: 32%;
 }
 .repository .repoTabs input {

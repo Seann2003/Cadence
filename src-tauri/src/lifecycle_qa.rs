@@ -101,9 +101,16 @@ fn pending(app: &AppHandle, id: &str) -> String {
 
 // The cfg(test) command probes the AppKit target but cannot start Dictation.
 fn check_dictation(app: &AppHandle) {
+    assert!(web(
+        app,
+        r#"(() => {document.querySelector('button[aria-label="Record prompt"]').click();return true})()"#
+    ));
+    until("macOS Dictation fallback", || {
+        web(app, "!!document.querySelector('.voicePreview .accent')")
+    });
     let click = r#"(() => {
         const editor = document.querySelector('textarea');
-        const mic = document.querySelector('button[aria-label="Start macOS Dictation"]');
+        const mic = document.querySelector('.voicePreview .accent');
         if (!editor || !mic || mic.disabled) return false;
         editor.setSelectionRange(2, 5);
         mic.focus();
@@ -175,11 +182,39 @@ fn exercise(app: &AppHandle) {
     };
     // Wait for WebKit to mount its change listener before issuing the first turn.
     until("initial composer", || {
-        web(app, "document.querySelector('textarea') !== null && document.querySelector('.workflowPicker select')?.value === 'Build'")
+        web(app, "document.querySelector('textarea') !== null && document.querySelector('.workflowPicker')?.dataset.value === 'Build'")
     });
     if let Some(dir) = resource_dir() {
         return resources::run(app, id, start, &dir);
     }
+    // Exercise the actual WebKit menu and IPC without sending a provider turn.
+    for (label, expected) in [("Auto", "auto"), ("Use project default", "supervised")] {
+        assert!(web(
+            app,
+            "(() => {document.querySelector('.footMode').click(); return true})()"
+        ));
+        until("all chat permission choices", || {
+            web(app,
+            "document.querySelectorAll('.dropdownPanel[data-open] [role=option]').length === 5 && document.querySelector('.dropdownPanel').textContent.includes('Full access')")
+        });
+        assert!(web(
+            app,
+            &format!(
+                r#"(() => {{
+            const item = [...document.querySelectorAll('.dropdownPanel[data-open] [role=option]')]
+              .find(el => el.textContent.startsWith('{label}'));
+            item.dispatchEvent(new PointerEvent('pointerdown', {{bubbles:true,pointerType:'mouse'}}));
+            item.click();
+            return true;
+        }})()"#
+            )
+        ));
+        until(&format!("saved {expected} permissions"), || {
+            state.task(id).unwrap().mode == expected && web(app, "document.querySelector('.footMode').getAttribute('aria-expanded') === 'false' && !document.querySelector('.footMode').disabled")
+        });
+    }
+    assert!(state.task(id).unwrap().mode_override.is_none());
+    println!("PASS: native permission menu selected Auto and restored the project default");
     // Exercise the real IPC with a disposable worktree. Never run a bypass turn.
     assert!(task_mode(app.state(), id.clone(), Some("dangerous".into()), None).is_err());
     assert_eq!(state.task(id).unwrap().mode, "supervised");

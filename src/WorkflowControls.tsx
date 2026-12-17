@@ -1,7 +1,7 @@
+import { Dropdown } from "./Dropdown";
 import { useState } from "react";
 import {
   IconBook2,
-  IconChevronDown,
   IconChecks,
   IconAdjustmentsHorizontal,
 } from "@tabler/icons-react";
@@ -32,20 +32,19 @@ export function WorkflowPicker({
 }) {
   return (
     <>
-      <label className="workflowPicker" title={descriptions[mode]}>
-        <IconAdjustmentsHorizontal />
-        {mode}
-        <IconChevronDown />
-        <select
-          aria-label="Engineering mode"
-          value={mode}
-          onChange={(e) => choose(e.target.value as Engineering)}
-        >
-          {modes.map((m) => (
-            <option key={m}>{m}</option>
-          ))}
-        </select>
-      </label>
+      <Dropdown
+        className="workflowPicker"
+        title={descriptions[mode]}
+        icon={<IconAdjustmentsHorizontal />}
+        label="Engineering mode"
+        value={mode}
+        onChange={(value) => choose(value as Engineering)}
+        options={modes.map((m) => ({
+          value: m,
+          label: m,
+          detail: descriptions[m],
+        }))}
+      />
       <button
         className="guideButton"
         type="button"
@@ -175,15 +174,19 @@ export function BriefEditor({
             {context.packages.length > 0 && (
               <label>
                 Package context
-                <select
+                <Dropdown
+                  label="Package context"
                   value={manifest}
-                  onChange={(e) => select(e.target.value)}
-                >
-                  <option value="">Project-wide</option>
-                  {context.packages.map((name) => (
-                    <option key={name}>{name}</option>
-                  ))}
-                </select>
+                  onChange={select}
+                  disabled={custom !== undefined}
+                  options={[
+                    { value: "", label: "Project-wide" },
+                    ...context.packages.map((name) => ({
+                      value: name,
+                      label: name,
+                    })),
+                  ]}
+                />
               </label>
             )}
             {context.guide.notes && (

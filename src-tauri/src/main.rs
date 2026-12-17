@@ -2,6 +2,7 @@ mod agents;
 mod ask;
 mod claude;
 mod cleanup;
+mod code_progress;
 mod communication;
 mod dictation;
 mod git_panel;
@@ -25,6 +26,7 @@ mod sessions;
 mod store;
 #[cfg(test)]
 mod stress_qa;
+mod updates;
 mod verification;
 #[cfg(test)]
 mod verifier_qa;
@@ -72,6 +74,7 @@ struct Desktop {
     live: Mutex<HashMap<String, Live>>,
     catalog: Mutex<HashMap<String, Vec<models::Model>>>,
     slots_changed: Notify,
+    updates: tokio::sync::RwLock<()>,
     integration: Mutex<()>,
     _lock: fs::File,
 }
@@ -103,6 +106,7 @@ impl Desktop {
             live: Mutex::new(HashMap::new()),
             catalog: Mutex::default(),
             slots_changed: Notify::new(),
+            updates: Default::default(),
             integration: Mutex::new(()),
             _lock: lock,
         })
@@ -189,10 +193,15 @@ fn check_providers(app: &AppHandle) {
         tauri::async_runtime::spawn(async move {
             loop {
                 let state = app.state::<Shared>();
+                let check = state.updates.read().await;
+                let managed = updates::installed(&state, name);
                 state.providers.lock().unwrap().remove(name);
                 state.catalog.lock().unwrap().remove(name);
                 refresh(&app);
                 let result = tauri::async_runtime::spawn_blocking(move || match name {
+                    _ if managed.exists() => {
+                        gate.discover(vec![managed], true, "Missing Cadence agent.")
+                    }
                     "codex" => provider::discover_checked(),
                     _ => claude::discover_checked(),
                 })
@@ -200,6 +209,7 @@ fn check_providers(app: &AppHandle) {
                 .unwrap_or_else(|_| Err(format!("Could not check {name}.")));
                 state.providers.lock().unwrap().insert(name, result);
                 refresh(&app);
+                drop(check);
                 gate.recheck.notified().await;
             }
         });
@@ -1247,6 +1257,16 @@ fn main() {
             lifecycle_qa::start(app.handle().clone());
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if window.label() == "main"
+                && matches!(
+                    event,
+                    tauri::WindowEvent::Destroyed | tauri::WindowEvent::CloseRequested { .. }
+                )
+            {
+                dictation::cancel();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             snapshot,
             workflow::project_guide,
@@ -1259,11 +1279,15 @@ fn main() {
             inbox::workspace_repositories,
             inbox::github_task,
             verify_providers,
+            updates::agent_release,
+            updates::update_agent,
             sessions::sidebar,
             sessions::resume_session,
             mark_read,
             reference_file,
             dictation::dictate,
+            dictation::record_prompt,
+            dictation::finish_prompt,
             models::list_models,
             models::choose_model,
             privacy::connections,
@@ -1281,6 +1305,7 @@ fn main() {
             refresh_limits,
             search_messages,
             changes,
+            code_progress::code_progress,
             apply_changes,
             create_task,
             inspect,
@@ -1381,6 +1406,11 @@ mod project_tests {
             policy.setup = "touch nope".into();
             assert!(policy::save(&db, &repo, &policy, true).is_err());
             db.queue(&first, "one", "hello", false).unwrap();
+            let since = db
+                .setting(&format!("progress-since:{first}"))
+                .unwrap()
+                .unwrap();
+            assert!(since.parse::<u128>().unwrap() > 0);
             for status in ["Queued", "Running", "Detached", "Check workspace"] {
                 db.status(&first, status).unwrap();
                 assert!(db

@@ -1,0 +1,113 @@
+aside .progressButton {
+  margin: 3px 10px;
+  padding: 6px 8px;
+  color: var(--sub);
+  font-size: 13px;
+  justify-content: flex-start;
+}
+aside .progressButton:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+dialog.modal-content:has(.progressDrawer) {
+  width: min(780px, 76vw);
+  height: 100vh;
+  max-height: 100vh;
+  margin: 0 0 0 auto;
+  border-radius: 12px 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  gap: 10px;
+}
+.progressDrawer {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 10px;
+}
+.progressDrawer strong {
+  font-size: 14px;
+}
+.codeFiles {
+  max-height: min(25vh, 235px);
+  overflow: auto;
+  border-block: 1px solid var(--line);
+  padding: 5px 0;
+}
+.codeFiles button {
+  width: 100%;
+  padding: 6px 8px;
+  text-align: left;
+  font: 13px var(--code);
+}
+.codeFiles button[aria-pressed="true"] {
+  background: var(--chosen);
+}
+.progressDrawer .diff,
+.localPreview {
+  border: 1px solid var(--edge);
+  overflow: hidden;
+  border-radius: 8px;
+}
+.progressDrawer .code {
+  border: none;
+  user-select: text;
+}
+.progressDrawer .localPreview {
+  overflow: auto;
+  padding: 10px;
+  margin: 0;
+  background: var(--paper);
+  font: 14px/1.55 var(--code);
+  white-space: pre;
+  user-select: text;
+}
+.agentUpdates .updateRow {
+  padding: 12px 0;
+  border-block-start: 1px solid var(--edge);
+}
+.agentUpdates .choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 4px;
+}
+.agentUpdates .updateRow small {
+  font-size: 13px;
+}
+.agentUpdates .choice svg {
+  width: 19px;
+  height: 19px;
+}
+.agentUpdates .updateRow > small {
+  display: block;
+  margin-top: 5px;
+}
+.agentUpdates .updateRow .push {
+  font: 12px var(--code);
+}
+.voicePreview {
+  margin: 0 4px 6px;
+  padding: 6px 10px;
+  font-size: 13px;
+  background: var(--hover);
+  border-radius: 9px;
+}
+.voicePreview .grow {
+  max-height: 85px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.voicePreview button {
+  flex: none;
+  font-size: 13px;
+}
+.voiceDot {
+  width: 8px;
+  height: 8px;
+  background: var(--red);
+  border-radius: 50%;
+  flex: none;
+}

@@ -301,8 +301,7 @@
   text-overflow: ellipsis;
 }
 @media (max-width: 920px) {
-  .tools .modelTrigger .effort,
-  .tools .footMode svg:last-child {
+  .tools .modelTrigger .effort {
     display: none;
   }
   .tools .modelTrigger {

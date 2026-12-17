@@ -1,3 +1,4 @@
+import { Dropdown } from "./Dropdown";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -293,19 +294,20 @@ export function Repository({
             {info?.origin || folder(repo)}
           </span>
           {local && task && (
-            <select
+            <Dropdown
               className="push"
-              aria-label="Git checkout"
+              label="Git checkout"
               value={project ? "project" : "task"}
               disabled={busy || !!confirmation}
-              onChange={(e) => {
-                setProject(e.target.value === "project");
+              onChange={(value) => {
+                setProject(value === "project");
                 notify("");
               }}
-            >
-              <option value="task">Task worktree</option>
-              <option value="project">Project checkout</option>
-            </select>
+              options={[
+                { value: "task", label: "Task worktree" },
+                { value: "project", label: "Project checkout" },
+              ]}
+            />
           )}
         </div>
       )}

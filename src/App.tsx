@@ -1,3 +1,8 @@
+import { CodeProgress } from "./CodeProgress";
+import { AgentUpdates } from "./AgentUpdates";
+import { useVoice } from "./Voice";
+import "./workspaceTools.css";
+import { Dropdown } from "./Dropdown";
 import {
   useEffect,
   useCallback,
@@ -25,7 +30,8 @@ import {
   IconClock,
   IconCircleCheck,
   IconPaperclip,
-  IconMicrophone,
+  IconCode,
+  IconDownload,
   IconSettings,
   IconShieldCheck,
   IconTerminal2,
@@ -64,12 +70,7 @@ import {
   type SidebarView,
   type Message,
 } from "./model";
-import {
-  Permissions,
-  ProjectSettings,
-  modeName,
-  modeDetails,
-} from "./Settings";
+import { Permissions, ProjectSettings, modeDetails } from "./Settings";
 import { Usage } from "./Usage";
 import { Projects } from "./Projects";
 import { ChatSummary } from "./Summary";
@@ -162,7 +163,9 @@ function Modal({
   useEffect(() => {
     dialog.current?.showModal();
     dialog.current
-      ?.querySelector<HTMLInputElement>("input:not([type=hidden])")
+      ?.querySelector<HTMLInputElement>(
+        "input:not([type=hidden]):not([aria-hidden=true])",
+      )
       ?.focus();
   }, []);
   return (
@@ -170,6 +173,14 @@ function Modal({
       ref={dialog}
       className="modal-content"
       aria-label={title}
+      onKeyDownCapture={(e) => {
+        // Escape should dismiss the open menu before the native dialog.
+        if (
+          e.key === "Escape" &&
+          e.currentTarget.querySelector(".dropdownPanel[data-open]")
+        )
+          e.preventDefault();
+      }}
       onCancel={(e) => {
         if (busy) e.preventDefault();
         else close();
@@ -233,6 +244,7 @@ function App() {
   const [grouping, setGrouping] = useState("");
   const scanNumber = useRef(0);
   const drafts = useRef(new Map<string, string>());
+  const [permissionsOpen, showPermissions] = useState(false);
   const [modal, open] = useState(""),
     [error, fail] = useState(""),
     [busy, setBusy] = useState(false),
@@ -467,7 +479,9 @@ function App() {
     return () => window.removeEventListener("keydown", keyboard);
   }, [modal, project, id, info?.warn, warning, busy, data]);
   useLayoutEffect(() => {
+    if (currentId.current !== id && modal === "Allow full access?") close();
     currentId.current = id;
+    showPermissions(false);
     setRepair(undefined);
     setContext(emptyContext);
     setEvidence({});
@@ -701,6 +715,7 @@ function App() {
       close();
     });
   const send = () => {
+    if (voice.recording) return;
     if (steerKey && draft.trim() && !busy) {
       setPending(draft);
       setExpectedTurn(steerKey);
@@ -717,6 +732,7 @@ function App() {
     },
     [id],
   );
+  const voice = useVoice(modal || patch ? "" : id, editor, editDraft, fail, busy);
   const appendUpdate = useCallback(
     (value: string) => {
       const text = editor.current?.value ?? "";
@@ -785,19 +801,25 @@ function App() {
     <>
       <aside hidden={focusMode}>
         <header data-tauri-drag-region>
-          <div className="brand" data-tauri-drag-region>
-            <IconWaveform className="mark" />
-            Cadence
-          </div>
+          <button
+            className="ic push" title="Agent updates" aria-label="Agent updates"
+            onClick={() => open("Agent updates")}
+          >
+            <IconDownload />
+          </button>
           <button
             title="Hide sidebar"
-            className="ic push"
+            className="ic"
             onClick={() => focus(true)}
           >
             <IconLayoutSidebar />
           </button>
         </header>
         <div className="menu nav">
+          <div className="brand" data-tauri-drag-region>
+            <IconWaveform className="mark" />
+            Cadence
+          </div>
           <button
             className="new"
             onClick={() =>
@@ -915,6 +937,13 @@ function App() {
             open("Edit group");
           }}
         />
+        {task && !focusMode && (
+          <button className="progressButton" disabled={unavailable}
+            onClick={() => open("Code progress")}>
+            <IconCode/> Code progress
+            {active(task) && <small className="push accent">Live</small>}
+          </button>
+        )}
         {gitProject && !focusMode && (
           <>
             <InboxButtons inbox={inbox} show={open} busy={busy} />
@@ -1343,6 +1372,7 @@ function App() {
                   </button>
                 )}
                 <div className="box">
+                  {voice.preview}
                   <textarea
                     className="form-control"
                     ref={editor}
@@ -1357,6 +1387,7 @@ function App() {
                     }
                     onChange={(e) => editDraft(e.target.value)}
                     onKeyDown={(e) => {
+                      if (voice.recording && e.key === "Escape") voice.cancel();
                       if (
                         e.key === "Enter" &&
                         !e.shiftKey &&
@@ -1382,47 +1413,38 @@ function App() {
                       task={task}
                       disabled={busy || locked || active(task)}
                       refresh={refresh}
-                      permissions={() => open("Task permissions")}
+                      permissions={() => showPermissions(true)}
                     />
-                    <button
-                      className={
-                        "footMode " +
-                        (task.mode === "dangerous"
-                          ? "red"
-                          : task.mode === "auto"
-                            ? "accent"
-                            : "")
+                    <Permissions
+                      task={task}
+                      mode={policy?.mode}
+                      disabled={
+                        busy ||
+                        active(task) ||
+                        locked ||
+                        task.status === "Preparing" ||
+                        task.status === "Stopping"
                       }
-                      title="Task permissions"
-                      disabled={busy || active(task) || locked}
-                      onClick={() => open("Task permissions")}
-                    >
-                      <IconShieldCheck />
-                      {modeName(task.mode)}
-                      <IconChevronDown />
-                    </button>
-                    <span className="grow" />
-                    <button
-                      className="toolIcon"
-                      title="Start macOS Dictation"
-                      aria-label="Start macOS Dictation"
-                      disabled={busy}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        const el = editor.current;
-                        if (!el) return;
-                        el.focus();
-                        if (document.activeElement !== el) return;
-                        fail("");
-                        invoke("dictate").catch((e) => fail(String(e)));
+                      open={permissionsOpen}
+                      onOpenChange={showPermissions}
+                      onChange={(mode) => {
+                        if (mode === "dangerous") open("Allow full access?");
+                        else
+                          perform(() =>
+                            invoke("task_mode", {
+                              id,
+                              mode: mode || null,
+                              confirmDanger: false,
+                            }),
+                          );
                       }}
-                    >
-                      <IconMicrophone />
-                    </button>
+                    />
+                    <span className="grow" />
+                    {voice.button}
                     {steerKey && (
                       <button
                         className="btn primary steerAction"
-                        disabled={busy || !draft.trim()}
+                        disabled={busy || voice.recording || !draft.trim()}
                         onClick={send}
                       >
                         Steer
@@ -1443,7 +1465,7 @@ function App() {
                         className="primary roundAction send"
                         key="send"
                         aria-label="Review before sending"
-                        disabled={!canSend || busy || !draft.trim()}
+                        disabled={!canSend || busy || voice.recording || !draft.trim()}
                         onClick={send}
                       >
                         <IconArrowUp />
@@ -1593,27 +1615,48 @@ function App() {
               }
             />
           )}
-          {modal === "Task permissions" && task && (
+          {modal === "Allow full access?" && task && (
             <form
+              key={id}
               onSubmit={(e) => {
                 e.preventDefault();
-                const form = new FormData(e.currentTarget);
-                const mode = form.get("mode") || null;
-                const confirmDanger = form.has("confirmDanger");
+                if (!new FormData(e.currentTarget).has("confirmDanger")) return;
                 perform(async () => {
-                  await invoke("task_mode", { id, mode, confirmDanger });
+                  await invoke("task_mode", {
+                    id,
+                    mode: "dangerous",
+                    confirmDanger: true,
+                  });
                   close();
                 });
               }}
             >
-              <Permissions mode={policy?.mode} task={task} />
               <p>
-                Applies to the next turn and later turns on this task. Reviews
-                stay read-only. Approved setup runs separately.
+                Starting next turn, {provider} can run commands, use the network
+                and change files outside this workspace without asking. This
+                applies to <strong>{task.title}</strong> until you change its
+                permissions.
               </p>
-              <button className="btn primary" disabled={busy}>
-                Save permissions
-              </button>
+              <label className="choice">
+                <input type="checkbox" name="confirmDanger" required />I
+                understand the risks of skipping permissions.
+              </label>
+              <div className="line">
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={busy}
+                  onClick={close}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="btn red push"
+                  disabled={busy || active(task) || locked}
+                >
+                  Allow full access
+                </button>
+              </div>
             </form>
           )}
           {modal === "Retry setup?" && setup && (
@@ -1783,19 +1826,27 @@ function App() {
             >
               <label>
                 Reviewer
-                <select
+                <Dropdown
+                  label="Reviewer"
                   value={receiver}
-                  onChange={(e) => setReviewer(e.target.value)}
-                >
-                  <option value={task.provider}>
-                    {provider} · Fresh session
-                  </option>
-                  {policy?.cross_review && (
-                    <option value={isClaude ? "codex" : "claude"}>
-                      {isClaude ? "Codex" : "Claude"} · Different provider
-                    </option>
-                  )}
-                </select>
+                  onChange={setReviewer}
+                  options={[
+                    {
+                      value: task.provider,
+                      label: provider + " · Fresh session",
+                    },
+                    ...(policy?.cross_review
+                      ? [
+                          {
+                            value: isClaude ? "codex" : "claude",
+                            label:
+                              (isClaude ? "Codex" : "Claude") +
+                              " · Different provider",
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
               </label>
               {!policy?.cross_review && (
                 <button
@@ -2360,6 +2411,12 @@ function App() {
               </button>
             </>
           )}
+          {modal === "Code progress" && task && (
+            <CodeProgress key={id} task={task} />
+          )}
+          {modal === "Agent updates" && (
+            <AgentUpdates data={data} busy={busy} perform={perform} />
+          )}
           {modal === "Provider and privacy" && (
             <>
               <Privacy />
@@ -2382,6 +2439,9 @@ function App() {
               >
                 <IconRefresh />
                 {data.checking ? "Checking providers…" : "Recheck providers"}
+              </button>
+              <button className="btn" disabled={busy} onClick={()=>open("Agent updates")}>
+                <IconDownload/> Agent updates
               </button>
               <p>
                 Cadence checks installed CLIs at startup. New builds must pass

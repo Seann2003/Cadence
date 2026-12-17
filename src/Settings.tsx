@@ -1,3 +1,5 @@
+import { Dropdown } from "./Dropdown";
+import { IconShieldCheck } from "@tabler/icons-react";
 import { useState } from "react";
 import type { Policy, Task } from "./model";
 
@@ -8,7 +10,7 @@ export function modeName(value?: string) {
     case "auto":
       return "Auto";
     case "dangerous":
-      return "Dangerous";
+      return "Full access";
     default:
       return "Supervised";
   }
@@ -20,52 +22,84 @@ export function modeDetails(mode: string, claude: boolean) {
       return "Dangerously skip permissions. Shell commands and edits can run without approval, access the network and change files outside this workspace.";
     case "auto":
       return claude
-        ? "Auto allows validated edits inside the task folder. Shell commands are disabled."
-        : "Auto allows workspace writes and sandboxed commands. Escalations are denied.";
+        ? "Claude can edit files in this workspace without asking. Shell commands are disabled."
+        : "Codex can edit files and run sandboxed commands. Requests for more access are denied.";
     case "read-only":
       return "Read-only. Agent edits are blocked.";
     default:
       return claude
-        ? "Claude can read files and request individual edits. Shell commands are disabled."
-        : "Codex can edit files. Escalated commands require permission.";
+        ? "Claude asks before each file edit. Shell commands are disabled."
+        : "Codex can edit workspace files and asks before running commands that need more access.";
   }
 }
 
-export function Permissions({ mode, task }: { mode?: string; task?: Task }) {
-  const [selected, select] = useState(task?.mode_override ?? "");
+const defaults = ["supervised", "read-only"].map((value) => ({
+  value,
+  label: modeName(value),
+}));
+
+export function Permissions({
+  mode,
+  task,
+  disabled,
+  open,
+  onOpenChange,
+  onChange,
+}: {
+  mode?: string;
+  task: Task;
+  disabled: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onChange: (value: string) => void;
+}) {
+  const claude = task.provider === "claude";
+  const inherited = !task.mode_override;
   return (
-    <>
-      <label>
-        Task permissions
-        <select
-          name="mode"
-          value={selected}
-          onChange={(e) => select(e.target.value)}
-        >
-          <option value="">Project default · {modeName(mode)}</option>
-          <option value="read-only">Read-only</option>
-          <option value="supervised">Supervised</option>
-          <option value="auto">Auto</option>
-          {task && (
-            <option value="dangerous">Dangerously skip permissions</option>
-          )}
-        </select>
-      </label>
-      {task && (
-        <p className={selected === "dangerous" ? "red" : ""}>
-          {modeDetails(
-            selected || mode || "supervised",
-            task.provider === "claude",
-          )}
-        </p>
-      )}
-      {selected === "dangerous" && (
-        <label className="choice">
-          <input type="checkbox" name="confirmDanger" required /> I accept
-          unrestricted command access for this task.
-        </label>
-      )}
-    </>
+    <Dropdown
+      label="Chat permissions"
+      title={`Chat permissions · ${inherited ? "Project default · " : ""}${modeName(task.mode)}. ${modeDetails(task.mode, claude)}`}
+      className={
+        "footMode " +
+        (task.mode === "dangerous"
+          ? "red"
+          : task.mode === "auto"
+            ? "accent"
+            : "")
+      }
+      icon={<IconShieldCheck />}
+      disabled={disabled}
+      open={open && !disabled}
+      onOpenChange={onOpenChange}
+      display={modeName(task.mode)}
+      value={task.mode_override ?? ""}
+      onChange={onChange}
+      options={[
+        {
+          value: "",
+          label: "Use project default",
+          detail: `Follow project settings (currently ${modeName(mode)}).`,
+        },
+        {
+          value: "read-only",
+          label: "Read-only",
+          detail: "Inspect files without editing them.",
+        },
+        {
+          value: "supervised",
+          label: "Supervised",
+          detail: modeDetails("supervised", claude),
+        },
+        { value: "auto", label: "Auto", detail: modeDetails("auto", claude) },
+        {
+          value: "dangerous",
+          label: "Full access",
+          detail:
+            "Dangerously skip permissions. Commands can affect files outside this workspace.",
+          danger: true,
+        },
+      ]}
+    />
   );
 }
 
@@ -107,11 +141,17 @@ export function ProjectSettings({
       <p className="projectPath">{repo}</p>
       <label>
         Default permissions
-        <select name="mode" defaultValue={initial.mode}>
-          <option value="supervised">Supervised</option>
-          <option value="read-only">Read-only</option>
-        </select>
+        <Dropdown
+          label="Default permissions"
+          name="mode"
+          defaultValue={initial.mode}
+          options={defaults}
+        />
       </label>
+      <p>
+        Choose Auto or Full access for an individual chat using the shield
+        beside the model.
+      </p>
       <label className="choice">
         <input
           type="checkbox"
@@ -145,14 +185,18 @@ export function ProjectSettings({
           </p>
           <label>
             Parallel agents in this project
-            <select name="concurrency" defaultValue={initial.concurrency ?? ""}>
-              <option value="">Use global limit</option>
-              {Array.from({ length: 10 }, (_, i) => (
-                <option key={i + 1} value={i + 1}>
-                  {i + 1}
-                </option>
-              ))}
-            </select>
+            <Dropdown
+              label="Parallel agents in this project"
+              name="concurrency"
+              defaultValue={String(initial.concurrency ?? "")}
+              options={[
+                { value: "", label: "Use global limit" },
+                ...Array.from({ length: 10 }, (_, i) => ({
+                  value: String(i + 1),
+                  label: String(i + 1),
+                })),
+              ]}
+            />
           </label>
           <p>
             The global limit still applies. Change this when the project is

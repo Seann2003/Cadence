@@ -32,6 +32,9 @@ type Choice = {
   fast: boolean;
 };
 const catalogs = new Map<string, Model[]>();
+export function clearModelCatalog(provider: string) {
+  catalogs.delete(provider);
+}
 const key = "cadence.favoriteModels";
 function favorites() {
   try {

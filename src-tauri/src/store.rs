@@ -459,6 +459,15 @@ impl Db {
         if n == 0 {
             return Err("This task is busy, blocked or has reached its token limit.".into());
         }
+        // Local folders have no Git base. Record only a time boundary for
+        // the latest turn, never a copy of the user's source files.
+        tx.execute(
+            "INSERT OR REPLACE INTO settings(key,value)
+            SELECT 'progress-since:' || id, CAST(unixepoch('subsec')*1000 AS INTEGER)
+            FROM tasks WHERE id=? AND local=1",
+            [id],
+        )
+        .map_err(crate::err)?;
         if let Some(op) = operation {
             crate::workflow::reserve(self, id, op, action)?
         }

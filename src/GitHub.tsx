@@ -1,3 +1,4 @@
+import { EditableDropdown, Dropdown } from "./Dropdown";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -389,29 +390,22 @@ function Compose({
           <div className="line">
             <label className="grow">
               Head branch
-              <input
-                required
-                list="remote-branches"
+              <EditableDropdown
                 value={head}
-                onChange={(e) => setHead(e.target.value)}
+                options={refs.map((r) => r.name)}
+                onChange={setHead}
               />
             </label>
             →
             <label className="grow">
               Base branch
-              <input
-                required
-                list="remote-branches"
+              <EditableDropdown
                 value={base}
-                onChange={(e) => setBase(e.target.value)}
+                options={refs.map((r) => r.name)}
+                onChange={setBase}
               />
             </label>
           </div>
-          <datalist id="remote-branches">
-            {refs.map((r) => (
-              <option key={r.name} value={r.name} />
-            ))}
-          </datalist>
           <label className="choice">
             <input type="checkbox" name="draft" />
             Create as draft
@@ -692,15 +686,16 @@ function Detail({
               </div>
               {pr && item.state === "open" && !item.draft && (
                 <div className="line wrap">
-                  <select
-                    aria-label="Merge method"
+                  <Dropdown
+                    label="Merge method"
                     value={method}
-                    onChange={(e) => choose(e.target.value)}
-                  >
-                    <option value="squash">Squash</option>
-                    <option value="merge">Merge commit</option>
-                    <option value="rebase">Rebase</option>
-                  </select>
+                    onChange={choose}
+                    options={[
+                      { value: "squash", label: "Squash" },
+                      { value: "merge", label: "Merge commit" },
+                      { value: "rebase", label: "Rebase" },
+                    ]}
+                  />
                   <button
                     className="btn primary"
                     disabled={item.mergeable === false}

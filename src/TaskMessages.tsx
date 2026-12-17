@@ -1,3 +1,4 @@
+import { Dropdown } from "./Dropdown";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { IconSend } from "@tabler/icons-react";
@@ -56,18 +57,22 @@ export function TaskMessages({
       </p>
       <label>
         Destination
-        <select
+        <Dropdown
+          label="Destination"
           disabled={busy}
           value={target}
-          onChange={(e) => setTarget(e.target.value)}
-        >
-          {peers.map((t) => (
-            <option key={t.id} value={t.id}>
-              {linked(t.id) ? "✓ " : ""}
-              {providerName(t.provider)} · {t.title} · {t.status}
-            </option>
-          ))}
-        </select>
+          onChange={setTarget}
+          options={peers.map((t) => ({
+            value: t.id,
+            label:
+              (linked(t.id) ? "✓ " : "") +
+              providerName(t.provider) +
+              " · " +
+              t.title +
+              " · " +
+              t.status,
+          }))}
+        />
       </label>
       {to && (
         <>

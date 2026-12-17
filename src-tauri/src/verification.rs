@@ -22,7 +22,7 @@ struct Report {
     permissions: bool,
 }
 
-struct Clearance {
+pub(crate) struct Clearance {
     path: PathBuf,
     digest: String,
     version: String,
@@ -167,6 +167,30 @@ impl Gate {
         Err(error)
     }
 
+    // Do not replace the current clearance until every check has succeeded.
+    pub fn verify_update(&self, path: &Path, expected: &str) -> Result<Clearance> {
+        let pending = Gate::new(self.provider, "", "");
+        pending.discover(vec![path.to_path_buf()], true, "Missing download.")?;
+        let verified = pending
+            .current
+            .into_inner()
+            .unwrap()
+            .ok_or("Missing verification.")?;
+        if verified.version != expected {
+            return Err("Downloaded version does not match.".into());
+        }
+        Ok(verified)
+    }
+
+    pub fn activate(&self, verified: Clearance, destination: &Path) -> Result<()> {
+        if digest(&verified.path).as_ref() != Some(&verified.digest) {
+            return Err("Download changed after verification.".into());
+        }
+        fs::rename(verified.path, destination).map_err(crate::err)?;
+        self.save(destination.into(), verified.digest, verified.version);
+        Ok(())
+    }
+
     fn save(&self, path: PathBuf, digest: String, version: String) -> PathBuf {
         *self.current.lock().unwrap() = Some(Clearance {
             path: path.clone(),
@@ -243,6 +267,26 @@ mod tests {
             private: true,
             permissions: true,
         }
+    }
+
+    #[test]
+    fn changed_download_preserves_current_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = Gate::new("codex", "pin", "0.0.1");
+        let old = dir.path().join("current");
+        let path = dir.path().join("candidate");
+        fs::write(&old, "previous").unwrap();
+        fs::write(&path, "candidate").unwrap();
+        gate.save(old.clone(), digest(&old).unwrap(), "1.0.0".into());
+        let candidate = Clearance {
+            path: path.clone(),
+            digest: digest(&path).unwrap(),
+            version: "2.0.0".into(),
+        };
+        fs::write(path, "changed after testing").unwrap();
+        assert!(gate.activate(candidate, &old).is_err());
+        assert_eq!(fs::read_to_string(&old).unwrap(), "previous");
+        assert_eq!(gate.checked_version(&old).unwrap(), "1.0.0");
     }
 
     #[tokio::test]
