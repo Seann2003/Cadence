@@ -1,0 +1,358 @@
+use crate::Result;
+use regex::Regex;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use std::{path::Path, sync::LazyLock};
+pub fn redact(s: &str) -> String {
+    static SECRET: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)\b(?:sk-[\w-]{10,}|gh[pousr]_[\w-]{10,}|github_pat_[\w-]+|bearer\s+[^\s",]+|[\w-]*(?:password|api[_-]?key|secret|token)\s*["']?\s*[:=]\s*["']?[^"'\s,]+)"#).unwrap()
+    });
+    SECRET.replace_all(s, "[redacted]").into_owned()
+}
+#[derive(Serialize, Debug)]
+pub struct Task {
+    pub id: String,
+    pub repo: String,
+    pub base: String,
+    pub title: String,
+    pub status: String,
+    pub budget: i64,
+    pub tokens: Option<i64>,
+    pub warned: bool,
+    pub draft: String,
+    #[serde(skip)]
+    pub thread: Option<String>,
+}
+#[derive(Serialize)]
+pub struct Message {
+    pub id: i64,
+    pub role: String,
+    pub body: String,
+}
+pub struct Db(pub Connection);
+type Sql<T> = rusqlite::Result<T>;
+const INITIAL_SCHEMA:&str="CREATE TABLE IF NOT EXISTS projects(path TEXT PRIMARY KEY);
+ CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, repo TEXT NOT NULL REFERENCES projects(path), base TEXT NOT NULL,title TEXT NOT NULL,status TEXT NOT NULL,budget INTEGER NOT NULL,tokens INTEGER, warned INTEGER DEFAULT 0,draft TEXT DEFAULT '',thread TEXT,pid INTEGER);
+ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,task TEXT REFERENCES tasks(id) ON DELETE CASCADE,role TEXT,body TEXT);
+ CREATE INDEX IF NOT EXISTS by_task ON messages(task,id);
+ CREATE TABLE IF NOT EXISTS runs(action TEXT PRIMARY KEY,task TEXT REFERENCES tasks(id) ON DELETE CASCADE);
+
+";
+impl Db {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut c = Connection::open(path).map_err(|e| e.to_string())?;
+        let version: i32 = c
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if version > 2 {
+            return Err("This database needs a newer Cadence version.".into());
+        }
+        c.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;",
+        )
+        .map_err(|e| e.to_string())?;
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        tx.execute_batch(INITIAL_SCHEMA)
+            .map_err(|e| e.to_string())?;
+        tx.execute_batch("
+ UPDATE tasks SET status='Interrupted' WHERE status='Queued';
+ UPDATE tasks SET status='Check workspace' WHERE status IN ('Preparing','Starting','Running','Approval','Stopping');
+ ").map_err(|e|e.to_string())?;
+        if version < 2 {
+            tx.execute_batch("
+            ALTER TABLE tasks ADD COLUMN review_key TEXT;
+            ALTER TABLE tasks ADD COLUMN builder_tokens INTEGER NOT NULL DEFAULT 0;
+            UPDATE tasks SET builder_tokens=coalesce(tokens,0) WHERE thread IS NOT NULL;
+            CREATE TABLE integrations(task TEXT NOT NULL REFERENCES tasks(id), target TEXT NOT NULL, tip TEXT NOT NULL, source TEXT NOT NULL, candidate TEXT NOT NULL, result TEXT NOT NULL, squash TEXT PRIMARY KEY, done INTEGER NOT NULL DEFAULT 0);
+            CREATE UNIQUE INDEX one_pending ON integrations(task,target) WHERE done=0;
+            CREATE TABLE allowances(owner TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,minutes INTEGER,used INTEGER NOT NULL,reset INTEGER NOT NULL,dismissed INTEGER NOT NULL DEFAULT 0,UNIQUE(owner,name,kind));
+            CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE VIRTUAL TABLE transcript USING fts5(body,content=messages,content_rowid=id);
+            INSERT INTO transcript(transcript,rank) VALUES('secure-delete',1);
+            INSERT INTO transcript(transcript) VALUES('rebuild');
+            CREATE TRIGGER add_message AFTER INSERT ON messages BEGIN
+            INSERT INTO transcript(rowid,body) VALUES(new.id,new.body); END;
+            CREATE TRIGGER remove_message AFTER DELETE ON messages BEGIN
+            INSERT INTO transcript(transcript,rowid,body) VALUES('delete',old.id,old.body); END;
+            PRAGMA user_version=2;").map_err(|e|e.to_string())?;
+        }
+        tx.execute_batch(
+            "CREATE TEMP TABLE current_account(id INTEGER PRIMARY KEY, owner TEXT NOT NULL,resets INTEGER);
+            DELETE FROM allowances WHERE reset<=unixepoch();",
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(Self(c))
+    }
+    pub fn account(&self, owner: &str) -> Sql<()> {
+        self.0.execute(
+            "INSERT INTO current_account(id,owner) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,resets=NULL WHERE owner!=excluded.owner",
+            [owner],
+        )?;
+        Ok(())
+    }
+    pub fn resets(&self) -> Sql<Option<u32>> {
+        self.0
+            .query_row("SELECT resets FROM current_account", [], |r| r.get(0))
+            .optional()
+            .map(Option::flatten)
+    }
+    pub fn observe_quota(&self, owner: &str, limits: &serde_json::Value) -> Sql<()> {
+        let name = limits["limitId"].as_str().unwrap_or("codex");
+        if name.len() > 80 || owner.is_empty() {
+            return Ok(());
+        }
+        for kind in ["primary", "secondary"] {
+            let value = &limits[kind];
+            let (Some(used), Some(reset)) = (
+                value["usedPercent"]
+                    .as_i64()
+                    .filter(|p| (0..=100).contains(p)),
+                value["resetsAt"].as_i64(),
+            ) else {
+                continue;
+            };
+            let minutes = value["windowDurationMins"].as_i64().filter(|n| *n > 0);
+            self.0.execute("INSERT INTO allowances(owner,name,kind,minutes,used,reset)
+              SELECT ?1,?2,?3,?4,?5,?6 WHERE ?6>unixepoch()
+              ON CONFLICT(owner,name,kind) DO UPDATE SET
+                minutes=coalesce(excluded.minutes,minutes),
+                used=CASE WHEN excluded.reset=reset THEN max(used,excluded.used) ELSE excluded.used END,
+                dismissed=CASE WHEN excluded.reset=reset THEN dismissed ELSE 0 END, reset=excluded.reset
+              WHERE excluded.reset>=reset",params![owner,name,kind,minutes,used,reset])?;
+        }
+        Ok(())
+    }
+    pub fn quotas(&self) -> Sql<Vec<serde_json::Value>> {
+        let mut stmt=self.0.prepare("SELECT allowances.rowid,name,kind,minutes,used,reset,dismissed
+            FROM allowances JOIN current_account USING(owner) WHERE reset>unixepoch() ORDER BY used DESC,reset")?;
+        let rows=stmt.query_map([],|r|Ok(serde_json::json!({
+            "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,
+            "minutes":r.get::<_,Option<i64>>(3)?,"used":r.get::<_,i64>(4)?,"reset":r.get::<_,i64>(5)?,"dismissed":r.get::<_,bool>(6)?
+        })))?;
+        rows.collect()
+    }
+    pub fn dismiss_quota(&self, id: i64, reset: i64) -> Sql<()> {
+        self.0.execute("UPDATE allowances SET dismissed=1 WHERE rowid=? AND reset=? AND used>=90 AND owner=(SELECT owner FROM current_account)",params![id,reset])?;
+        Ok(())
+    }
+    pub fn search(&self, text: &str) -> Sql<Vec<String>> {
+        let terms = text
+            .split_whitespace()
+            .take(12)
+            .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        if terms.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut stmt=self.0.prepare("SELECT DISTINCT task FROM transcript JOIN messages ON messages.id=transcript.rowid WHERE transcript MATCH ? LIMIT 200")?;
+        let rows = stmt.query_map([terms], |r| r.get(0))?;
+        rows.collect()
+    }
+    pub fn setting(&self, key: &str) -> Sql<Option<String>> {
+        self.0
+            .query_row("SELECT value FROM settings WHERE key=?", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+    }
+    pub fn save(&self, key: &str, value: &str) -> Sql<()> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO settings VALUES(?,?)",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+    pub fn task(&self, id: &str) -> Sql<Task> {
+        self.0.query_row("SELECT id,repo,base,title,status,budget,tokens,warned,draft,thread FROM tasks WHERE id=?",[id],|r|Ok(Task{id:r.get(0)?,repo:r.get(1)?,base:r.get(2)?,title:r.get(3)?,status:r.get(4)?,budget:r.get(5)?,tokens:r.get(6)?,warned:r.get(7)?,draft:r.get(8)?,thread:r.get(9)?}))
+    }
+    pub fn for_list(&self) -> Sql<Vec<Task>> {
+        let mut stmt = self.0.prepare("SELECT id FROM tasks ORDER BY rowid DESC")?;
+        let rows = stmt.query_map([], |r| self.task(&r.get::<_, String>(0)?))?;
+        rows.collect()
+    }
+    pub fn messages(&self, id: &str, before: Option<i64>) -> Sql<Vec<Message>> {
+        let mut statement = self.0.prepare(
+            "SELECT id,role,body FROM messages WHERE task=? AND id<? ORDER BY id DESC LIMIT 60",
+        )?;
+        let rows = statement.query_map(params![id, before.unwrap_or(i64::MAX)], |r| {
+            Ok(Message {
+                id: r.get(0)?,
+                role: r.get(1)?,
+                body: r.get(2)?,
+            })
+        })?;
+        rows.collect()
+    }
+    pub fn msg(&self, id: &str, role: &str, body: &str) -> Sql<()> {
+        self.0.execute(
+            "INSERT INTO messages(task,role,body) VALUES(?,?,?)",
+            params![id, role, redact(body)],
+        )?;
+        Ok(())
+    }
+    pub fn status(&self, id: &str, state: &str) -> Sql<()> {
+        self.0
+            .execute("UPDATE tasks SET status=? WHERE id=?", params![state, id])?;
+        Ok(())
+    }
+    pub fn prepare(&self, id: &str, repo: &str, base: &str, title: &str, budget: i64) -> Sql<()> {
+        self.0.execute(
+            "INSERT INTO tasks(id,repo,base,title,status,budget) VALUES(?,?,?,?,'Preparing',?)",
+            params![id, repo, base, redact(title), budget],
+        )?;
+        Ok(())
+    }
+    pub fn queue(&mut self, id: &str, action: &str, prompt: &str, review: bool) -> Result<bool> {
+        let run = || -> Sql<bool> {
+            let tx = self.0.unchecked_transaction()?;
+            if tx
+                .query_row("SELECT 1 FROM runs WHERE action=?", [action], |r| {
+                    r.get::<_, i32>(0)
+                })
+                .optional()?
+                .is_some()
+            {
+                return Ok(false);
+            }
+            let n=tx.execute("UPDATE tasks SET status='Queued',review_key=NULL,draft=CASE WHEN ? THEN draft ELSE '' END WHERE id=? AND status IN ('Ready','Finished','Failed','Stopped','Interrupted') AND (budget=0 OR COALESCE(tokens,0)<budget)",params![review,id])?;
+            if n == 0 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            tx.execute("INSERT INTO runs VALUES(?,?)", params![action, id])?;
+            self.msg(id, if review { "receipt" } else { "user" }, prompt)?;
+            tx.commit()?;
+            Ok(true)
+        };
+        run().map_err(|e| {
+            if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
+                "This task is busy, blocked or has reached its token limit.".into()
+            } else {
+                e.to_string()
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn migration_is_atomic_and_indexes_existing_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.sqlite");
+        let legacy = Connection::open(&path).unwrap();
+        legacy.execute_batch(INITIAL_SCHEMA).unwrap();
+        legacy.execute_batch("PRAGMA user_version=1;
+        INSERT INTO projects VALUES('demo');
+        INSERT INTO tasks(id,repo,base,title,status,budget,tokens,thread,draft) VALUES('t','demo','sha','old','Ready',100,30,'thread','hello');
+        INSERT INTO messages(task,role,body) VALUES('t','user','review something');
+        CREATE TABLE settings(name);").unwrap();
+        assert!(Db::open(&path).is_err());
+        assert_eq!(
+            legacy
+                .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        legacy.execute_batch("DROP TABLE settings").unwrap();
+        drop(legacy);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.task("t").unwrap().draft, "hello");
+        assert_eq!(db.search("review").unwrap(), ["t"]);
+        assert_eq!(
+            db.0.query_row("SELECT builder_tokens FROM tasks", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            30
+        );
+    }
+    #[test]
+    fn shared_allowances_ignore_late_events_and_persist_dismissals() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("quota.sqlite");
+        let reset = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let sample = |used: u64, reset: u64| serde_json::json!({"primary":{"usedPercent":used,"resetsAt":reset,"windowDurationMins":300}});
+        let db = Db::open(&path).unwrap();
+        db.account("user").unwrap();
+        for used in [89, 90, 90, 94, 89] {
+            db.observe_quota("user", &sample(used, reset)).unwrap();
+        }
+        let windows = db.quotas().unwrap();
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0]["used"], 94);
+        let id = windows[0]["id"].as_i64().unwrap();
+        db.dismiss_quota(id, reset as i64).unwrap();
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert!(db.quotas().unwrap().is_empty());
+        db.account("user").unwrap();
+        assert_eq!(db.quotas().unwrap()[0]["dismissed"], true);
+        db.observe_quota("user", &sample(91, reset + 3600)).unwrap();
+        db.observe_quota("user", &sample(99, reset)).unwrap();
+        db.dismiss_quota(id, reset as i64).unwrap();
+        assert_eq!(db.quotas().unwrap()[0]["dismissed"], false);
+        assert_eq!(db.quotas().unwrap()[0]["used"], 91);
+        db.account("different").unwrap();
+        assert!(db.quotas().unwrap().is_empty());
+    }
+    #[test]
+    fn search_excludes_deleted_history_and_preserves_project_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("search.sqlite");
+        let db = Db::open(&path).unwrap();
+        db.0.execute("INSERT INTO projects VALUES('repo')", [])
+            .unwrap();
+        db.prepare("q", "repo", "abc", "Example", 0).unwrap();
+        db.save("selected", "repo").unwrap();
+        db.msg("q", "assistant", "Implement exponential backoff")
+            .unwrap();
+        assert_eq!(db.search("expo back").unwrap(), ["q"]);
+        assert!(db.search("OR *").unwrap().is_empty());
+        db.0.execute("DELETE FROM messages WHERE task='q'", [])
+            .unwrap();
+        assert!(db.search("backoff").unwrap().is_empty());
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        db.0.execute("INSERT INTO transcript(transcript) VALUES('rebuild')", [])
+            .unwrap();
+        assert!(db.search("expo").unwrap().is_empty());
+        assert_eq!(db.setting("selected").unwrap().as_deref(), Some("repo"));
+    }
+    #[test]
+    fn one_action_one_run_and_fail_closed_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sqlite");
+        {
+            let mut db = Db::open(&path).unwrap();
+            db.0.execute("INSERT INTO projects VALUES('repo')", [])
+                .unwrap();
+            for id in ["q", "s"] {
+                db.prepare(id, "repo", "abc", "task", 20).unwrap();
+                db.status(id, "Ready").unwrap();
+                assert!(db.queue(id, id, "x", false).unwrap());
+                assert!(!db.queue(id, id, "dup", false).unwrap());
+                assert!(db.queue(id, "another", "busy", false).is_err());
+            }
+            db.status("s", "Starting").unwrap();
+            db.msg("q", "assistant", "api_key=not-a-real-key").unwrap();
+        }
+        let mut db = Db::open(&path).unwrap();
+        assert_eq!(db.task("q").unwrap().status, "Interrupted");
+        assert_eq!(db.task("s").unwrap().status, "Check workspace");
+        let items = db.messages("q", None).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].body, "[redacted]");
+        db.0.execute("UPDATE tasks SET tokens=20", []).unwrap();
+        assert!(db.queue("q", "action", "over limit", false).is_err());
+        assert!(db.queue("s", "action", "uncertain", false).is_err());
+        db.0.execute_batch("PRAGMA user_version=3").unwrap();
+        drop(db);
+        assert!(Db::open(&path).is_err());
+    }
+}

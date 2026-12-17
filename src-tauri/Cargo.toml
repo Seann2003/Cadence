@@ -1,0 +1,27 @@
+[package]
+name = "cadence"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+uuid = { version = "1", features = ["v4"] }
+rfd = "0.15"
+tokio = {version = "1", features = ["process", "macros", "io-util", "sync", "time", "net", "rt-multi-thread"] }
+regex = "1"
+libc = "0.2"
+sha2 = "0.10"
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+[profile.release]
+strip = true
+opt-level = 2

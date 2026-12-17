@@ -1,0 +1,788 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cadence · Dark workspace</title>
+<!-- Tabler Core 1.8.4 · component CSS subset and Tabler Icons 3.59.0 · outline SVG subset
+The MIT License (MIT)
+
+Copyright (c) 2018-2026 The Tabler Authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-->
+<style>
+@layer tabler {
+.form-control {
+  --tblr-control-min-height: calc(var(--tblr-control-line-height) + var(--tblr-control-padding-y) * 2 + var(--tblr-control-border-width) * 2);
+  --tblr-control-padding-y: var(--tblr-btn-input-padding-y);
+  --tblr-control-padding-x: var(--tblr-btn-input-padding-x);
+  --tblr-control-font-size: var(--tblr-btn-input-font-size);
+  --tblr-control-line-height: var(--tblr-btn-input-line-height);
+  --tblr-control-fg: var(--tblr-btn-input-fg);
+  --tblr-control-bg: var(--tblr-btn-input-bg);
+  --tblr-control-border-width: var(--tblr-border-width);
+  --tblr-control-border-color: var(--tblr-border-color);
+  --tblr-control-border-radius: var(--tblr-btn-input-border-radius);
+  --tblr-control-box-shadow: var(--tblr-shadow-input);
+  --tblr-control-focus-fg: var(--tblr-control-fg);
+  --tblr-control-focus-bg: var(--tblr-control-bg);
+  --tblr-control-focus-border-color: var(--tblr-focus-ring-color);
+  --tblr-control-placeholder-color: var(--tblr-tertiary);
+  --tblr-control-disabled-color: var(--tblr-secondary);
+  --tblr-control-disabled-bg: var(--tblr-bg-forms-disabled);
+  --tblr-control-disabled-border-color: var(--tblr-control-border-color);
+  --tblr-control-action-bg: var(--tblr-tertiary-bg);
+  --tblr-control-action-hover-bg: var(--tblr-secondary-bg);
+  --tblr-control-transition: border-color 0.15s ease-in-out, outline-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+}
+.form-control {
+  display: block;
+  width: 100%;
+  padding: var(--tblr-control-padding-y) var(--tblr-control-padding-x);
+  font-family: var(--tblr-body-font-family);
+  font-size: var(--tblr-control-font-size);
+  font-weight: 400;
+  line-height: var(--tblr-control-line-height);
+  color: var(--tblr-control-fg);
+  appearance: none;
+  background-color: var(--tblr-control-bg);
+  background-clip: padding-box;
+  border: var(--tblr-control-border-width) solid var(--tblr-control-border-color);
+  border-radius: var(--tblr-control-border-radius);
+  box-shadow: var(--tblr-control-box-shadow);
+}
+.form-control {
+  outline-color: transparent;
+}
+.btn {
+  --tblr-btn-padding-x: 1rem;
+  --tblr-btn-padding-y: 0.5625rem;
+  --tblr-btn-font-family: var(--tblr-body-font-family);
+  --tblr-btn-font-size: 0.875rem;
+  --tblr-btn-font-weight: var(--tblr-font-weight-medium);
+  --tblr-btn-line-height: 1.25rem;
+  --tblr-btn-color: var(--tblr-body-color);
+  --tblr-btn-bg: transparent;
+  --tblr-btn-border-width: var(--tblr-border-width);
+  --tblr-btn-border-color: transparent;
+  --tblr-btn-border-radius: var(--tblr-border-radius);
+  --tblr-btn-hover-color: var(--tblr-btn-color);
+  --tblr-btn-active-color: var(--tblr-btn-color);
+  --tblr-btn-hover-border-color: transparent;
+  --tblr-btn-box-shadow: var(--tblr-shadow-input);
+  --tblr-btn-disabled-opacity: 0.4;
+  --tblr-btn-disabled-color: var(--tblr-btn-color);
+  --tblr-btn-disabled-bg: var(--tblr-btn-bg);
+  --tblr-btn-disabled-border-color: var(--tblr-btn-border-color);
+  --tblr-btn-active-shadow: 0 0 0 #000;
+  --tblr-btn-transition-property: color, background-color, border-color, outline-color, box-shadow;
+  --tblr-btn-transition-duration: 0.15s;
+  --tblr-btn-transition-timing: ease-in-out;
+  display: inline-block;
+  padding: var(--tblr-btn-padding-y) var(--tblr-btn-padding-x);
+  font-family: var(--tblr-btn-font-family);
+  font-size: var(--tblr-btn-font-size);
+  font-weight: var(--tblr-btn-font-weight);
+  line-height: var(--tblr-btn-line-height);
+  color: var(--tblr-btn-color);
+  text-align: center;
+  vertical-align: middle;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  border: var(--tblr-btn-border-width) solid var(--tblr-btn-border-color);
+  border-radius: var(--tblr-btn-border-radius);
+  background-color: var(--tblr-btn-bg);
+  box-shadow: var(--tblr-btn-box-shadow);
+  transition-property: var(--tblr-btn-transition-property);
+  transition-duration: var(--tblr-btn-transition-duration);
+  transition-timing-function: var(--tblr-btn-transition-timing);
+}
+.btn {
+  outline-color: transparent;
+}
+.nav {
+  --tblr-nav-link-padding-x: 0.75rem;
+  --tblr-nav-link-padding-y: 0.5rem;
+  --tblr-nav-link-font-size: var(--tblr-body-font-size);
+  --tblr-nav-link-font-weight: ;
+  --tblr-nav-link-color: var(--tblr-secondary-color);
+  --tblr-nav-link-hover-color: var(--tblr-link-hover-color);
+  --tblr-nav-link-disabled-color: var(--tblr-disabled-color);
+  --tblr-nav-bordered-border-width: var(--tblr-border-width);
+  --tblr-nav-bordered-border-color: var(--tblr-border-color);
+  --tblr-nav-bordered-margin-x: 1.25rem;
+  --tblr-nav-bordered-link-active-color: var(--tblr-primary-text);
+  --tblr-nav-bordered-link-active-border-color: var(--tblr-primary);
+  --tblr-nav-bordered-link-active-border-width: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  padding-inline-start: 0;
+  margin-bottom: 0;
+  list-style: none;
+}
+.nav-link {
+  display: block;
+  padding: var(--tblr-nav-link-padding-y) var(--tblr-nav-link-padding-x);
+  font-size: var(--tblr-nav-link-font-size);
+  font-weight: var(--tblr-nav-link-font-weight);
+  color: var(--tblr-nav-link-color);
+  background: none;
+  border: 0;
+}
+.nav-link {
+  outline-color: transparent;
+}
+.card {
+  --tblr-card-spacer-y: 1.25rem;
+  --tblr-card-spacer-x: 1.25rem;
+  --tblr-card-title-spacer-y: 1.25rem;
+  --tblr-card-title-color: ;
+  --tblr-card-subtitle-color: ;
+  --tblr-card-border-width: var(--tblr-border-width);
+  --tblr-card-border-color: var(--tblr-border-color-translucent);
+  --tblr-card-border-radius: var(--tblr-border-radius-lg);
+  --tblr-card-box-shadow: var(--tblr-shadow-card);
+  --tblr-card-inner-border-radius: calc(var(--tblr-border-radius-lg) - (var(--tblr-border-width)));
+  --tblr-card-cap-padding-y: 1.25rem;
+  --tblr-card-cap-padding-x: 1.25rem;
+  --tblr-card-cap-bg: var(--tblr-fill-quaternary);
+  --tblr-card-cap-color: inherit;
+  --tblr-card-height: ;
+  --tblr-card-color: inherit;
+  --tblr-card-bg: var(--tblr-bg-surface);
+  --tblr-card-img-overlay-padding: 1rem;
+  --tblr-card-group-margin: 1.5rem;
+  --tblr-card-header-tabs-bg: var(--tblr-fill-quaternary);
+  --tblr-card-stamp-opacity: 0.2;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: var(--tblr-card-height);
+  color: var(--tblr-body-color);
+  word-wrap: break-word;
+  background-color: var(--tblr-card-bg);
+  background-clip: border-box;
+  border: var(--tblr-card-border-width) solid var(--tblr-card-border-color);
+  border-radius: var(--tblr-card-border-radius);
+  box-shadow: var(--tblr-card-box-shadow);
+}
+.progress {
+  --tblr-progress-height: 0.5rem;
+  --tblr-progress-font-size: 0.65625rem;
+  --tblr-progress-bg: var(--tblr-fill-secondary);
+  --tblr-progress-border-radius: var(--tblr-border-radius);
+  --tblr-progress-box-shadow: var(--tblr-box-shadow-inset);
+  --tblr-progress-bar-bg: var(--tblr-primary);
+  --tblr-progress-bar-transition: width 0.6s ease;
+  display: flex;
+  height: var(--tblr-progress-height);
+  overflow: hidden;
+  font-size: var(--tblr-progress-font-size);
+  background-color: var(--tblr-progress-bg);
+  border-radius: var(--tblr-progress-border-radius);
+  box-shadow: var(--tblr-progress-box-shadow);
+}
+.progress-bar {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--tblr-progress-bar-color, var(--tblr-progress-bar-fg, var(--tblr-primary-fg)));
+  text-align: center;
+  white-space: nowrap;
+  background-color: var(--tblr-progress-bar-bg);
+}
+.list-group {
+  --tblr-list-group-color: var(--tblr-body-color);
+  --tblr-list-group-bg: inherit;
+  --tblr-list-group-border-color: var(--tblr-border-color);
+  --tblr-list-group-border-width: var(--tblr-border-width);
+  --tblr-list-group-border-radius: var(--tblr-border-radius);
+  --tblr-list-group-item-padding-x: 1.25rem;
+  --tblr-list-group-item-padding-y: 1rem;
+  --tblr-list-group-action-color: inherit;
+  --tblr-list-group-action-hover-color: var(--tblr-emphasis-color);
+  --tblr-list-group-action-hover-bg: var(--tblr-hover-bg);
+  --tblr-list-group-action-active-color: var(--tblr-body-color);
+  --tblr-list-group-action-active-bg: var(--tblr-active-bg);
+  --tblr-list-group-disabled-color: var(--tblr-secondary-color);
+  --tblr-list-group-disabled-bg: inherit;
+  --tblr-list-group-active-color: inherit;
+  --tblr-list-group-active-bg: var(--tblr-active-bg);
+  --tblr-list-group-active-border-color: var(--tblr-border-color);
+  --tblr-list-group-header-color: var(--tblr-secondary-color);
+  --tblr-list-group-header-bg: var(--tblr-fill-tertiary);
+  display: flex;
+  flex-direction: column;
+  padding-inline-start: 0;
+  margin-bottom: 0;
+  border-radius: var(--tblr-list-group-border-radius);
+}
+.list-group-item {
+  position: relative;
+  display: block;
+  padding: var(--tblr-list-group-item-padding-y) var(--tblr-list-group-item-padding-x);
+  color: var(--tblr-list-group-color);
+  background-color: var(--tblr-list-group-bg);
+  border: var(--tblr-list-group-border-width) solid var(--tblr-list-group-border-color);
+}
+.modal-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  color: var(--tblr-modal-color);
+  pointer-events: auto;
+  background-color: var(--tblr-modal-bg);
+  background-clip: padding-box;
+  border: var(--tblr-modal-border-width) solid var(--tblr-modal-border-color);
+  border-radius: var(--tblr-modal-border-radius);
+  box-shadow: var(--tblr-modal-box-shadow);
+  outline: 0;
+}
+.alert {
+  --tblr-alert-variant-color: var(--tblr-body-color);
+  --tblr-alert-variant-text: var(--tblr-alert-variant-color);
+  --tblr-alert-color: var(--tblr-alert-variant-text);
+  --tblr-alert-bg: color-mix(in oklab, var(--tblr-alert-variant-color) 16%, var(--tblr-bg-surface));
+  --tblr-alert-padding-x: 1rem;
+  --tblr-alert-padding-y: 0.75rem;
+  --tblr-alert-margin-bottom: 1rem;
+  --tblr-alert-border-color: color-mix(in oklab, var(--tblr-alert-variant-color) 20%, var(--tblr-bg-surface));
+  --tblr-alert-border: var(--tblr-border-width) solid var(--tblr-alert-border-color);
+  --tblr-alert-border-radius: var(--tblr-border-radius);
+  --tblr-alert-link-color: inherit;
+  --tblr-alert-heading-font-weight: var(--tblr-font-weight-medium);
+  --tblr-alert-heading-margin-bottom: 0.25rem;
+  --tblr-alert-icon-size: 1.25rem;
+  --tblr-alert-padding-inline-end: 3rem;
+  --tblr-alert-gap: 1rem;
+  position: relative;
+  padding: var(--tblr-alert-padding-y) var(--tblr-alert-padding-x);
+  margin-bottom: var(--tblr-alert-margin-bottom);
+  color: var(--tblr-alert-color);
+  background-color: color-mix(in oklab, var(--tblr-alert-bg), var(--tblr-bg-surface));
+  border: var(--tblr-border-width) var(--tblr-border-style) var(--tblr-alert-border-color);
+  border-radius: var(--tblr-alert-border-radius);
+}
+.badge {
+  --tblr-badge-padding-x: 0.5em;
+  --tblr-badge-padding-y: 0.25em;
+  --tblr-badge-font-size: 0.85714285em;
+  --tblr-badge-font-weight: var(--tblr-font-weight-medium);
+  --tblr-badge-color: var(--tblr-secondary-color);
+  --tblr-badge-border-radius: var(--tblr-border-radius);
+  --tblr-badge-icon-size: 1em;
+  --tblr-badge-line-height: 1;
+  --tblr-badge-gap: 0.25rem;
+  display: inline-flex;
+  gap: var(--tblr-badge-gap);
+  align-items: center;
+  justify-content: center;
+  min-width: calc(1em + var(--tblr-badge-padding-y) * 2 + 2px);
+  padding: var(--tblr-badge-padding-y) var(--tblr-badge-padding-x);
+  overflow: hidden;
+  font-size: var(--tblr-badge-font-size);
+  font-weight: var(--tblr-badge-font-weight);
+  line-height: var(--tblr-badge-line-height);
+  color: var(--tblr-badge-color);
+  text-align: center;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  vertical-align: bottom;
+  -webkit-user-select: none;
+  user-select: none;
+  background: var(--tblr-fill-tertiary);
+  border: var(--tblr-border-width) var(--tblr-border-style) transparent;
+  border-radius: var(--tblr-badge-border-radius);
+}
+.btn {
+  --tblr-btn-icon-size: 1.25rem;
+  --tblr-btn-icon-color: inherit;
+  --tblr-btn-bg: var(--tblr-bg-surface);
+  --tblr-btn-color: var(--tblr-body-color);
+  --tblr-btn-border-color: var(--tblr-border-color);
+  --tblr-btn-hover-bg: light-dark(color-mix(in oklab, var(--tblr-body-color) 6%, var(--tblr-bg-surface)), color-mix(in oklab, var(--tblr-body-color) 8%, var(--tblr-bg-surface)));
+  --tblr-btn-hover-border-color: var(--tblr-border-active-color);
+  --tblr-btn-active-color: var(--tblr-primary-text);
+  --tblr-btn-active-bg: light-dark(color-mix(in oklab, var(--tblr-primary) 4%, var(--tblr-bg-surface)), color-mix(in oklab, var(--tblr-primary) 12%, var(--tblr-bg-surface)));
+  --tblr-btn-active-border-color: var(--tblr-primary);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(var(--tblr-btn-line-height) * 1 + var(--tblr-btn-padding-y) * 2 + var(--tblr-btn-border-width) * 2);
+  min-height: calc(var(--tblr-btn-line-height) * 1 + var(--tblr-btn-padding-y) * 2 + var(--tblr-btn-border-width) * 2);
+  white-space: nowrap;
+  box-shadow: var(--tblr-btn-box-shadow);
+  border-radius: var(--tblr-btn-border-radius);
+}
+.form-control {
+  --tblr-form-control-mobile-font-size: 1rem;
+}
+.list-group {
+  --tblr-list-group-header-padding-y: 0.5rem;
+  --tblr-list-group-item-gap: 1rem;
+  --tblr-list-group-nested-indent: 2.25rem;
+  margin-inline-start: 0;
+  margin-inline-end: 0;
+}
+.nav {
+  --tblr-nav-link-hover-bg: var(--tblr-hover-bg);
+  --tblr-nav-link-active-color: var(--tblr-body-color);
+  --tblr-nav-vertical-nested-margin-start: 1.25rem;
+  --tblr-nav-vertical-nested-padding-start: 0.5rem;
+  --tblr-nav-link-toggle-padding-x: 0.25rem;
+  --tblr-nav-link-icon-margin-end: 0.5rem;
+  font-size: var(--tblr-body-font-size);
+}
+.nav-link {
+  display: flex;
+  align-items: center;
+}
+.progress {
+  position: relative;
+  width: 100%;
+  line-height: 0.5rem;
+  appearance: none;
+}
+.progress-bar {
+  height: 100%;
+}
+}
+
+:root{--fg:var(--foreground,CanvasText);--ui:-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;--code:"SF Mono",Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;color:var(--fg);font:14px/1.5 var(--ui);-webkit-font-smoothing:antialiased;color-scheme:light dark}
+main{container-type:inline-size;max-width:1540px;margin:auto}
+#app{
+ --paper:#191a1d;--rail:#121315;--raised:#212226;--hover:#292b30;--line:#33353a;--edge:#46484e;--ink:#f3f2f0;--sub:#a7a9b0;--accent:#ff9877;--chosen:#362823;
+ --green:#7bd6ac;--red:#ff958e;--amber:#f2c17d;--blue:#92baff;
+ --gutter:clamp(18px,3.6cqw,58px);--sidebar:clamp(206px,22cqw,278px);
+ background:var(--paper);color:var(--ink);color-scheme:dark;display:flex;position:relative;border:1px solid var(--edge);border-radius:15px;overflow:hidden;height:clamp(688px,68cqw,870px);letter-spacing:-.01em;font-variant-numeric:tabular-nums
+}
+#app[data-tone=Midnight]{--rail:#0d111b;--paper:#131926;--raised:#1b2233;--hover:#232d42;--line:#2c354b;--edge:#3e4c67;--ink:#f2f5ff;--sub:#a4b2ce;--accent:#a9b4ff;--chosen:#262e50}
+#app[data-tone=Pine]{--rail:#0b1312;--paper:#111b1a;--raised:#192624;--hover:#24322f;--line:#2b3b38;--edge:#405550;--ink:#ecf6f2;--sub:#a3b9b2;--accent:#83dfcd;--chosen:#193a35}
+#app *{scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+button,input,textarea{font:inherit;color:inherit;background:none;border:0;padding:0;min-width:0}
+button,.row,.brand,header,.tag,.item,.foot,.tools,.name,.bar,.pill{display:flex;align-items:center;gap:8px;min-width:0}
+button{cursor:pointer;justify-content:center;border-radius:7px;font-size:13px;font-weight:520;line-height:1.32;letter-spacing:-.01em;transition:background .12s}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent,#f79373);outline-offset:1px}
+button:hover{background:var(--hover,#7772);color:var(--ink,inherit)}
+button:disabled{opacity:.5;cursor:default}
+svg{width:16px;height:16px;flex:none;display:block}
+h2,p{margin:0}b,strong{font-weight:610}
+code,.mono,.ln{font-family:var(--code);font-variant-ligatures:none}
+.push{margin-left:auto}.grow{min-width:0;flex:1}
+.clip{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.small,small,.tag,.meta{font-size:12px;color:var(--sub)}
+.muted,.ic{color:var(--sub)}.accent,.mark{color:var(--accent)}.green{color:var(--green)}.amber{color:var(--amber)}.blue{color:var(--blue)}.red{color:var(--red)}
+.ic{width:30px;height:30px;flex:none}
+.btn{padding:8px 12px;border:1px solid var(--edge);background:var(--raised);white-space:nowrap}
+.primary,.primary:hover{background:var(--accent);color:#141414;border-color:transparent;font-weight:630}
+.primary:hover{filter:brightness(1.09)}
+aside,.col{display:flex;flex-direction:column;min-width:0;min-height:0}
+aside{background:var(--rail);width:var(--sidebar);border-right:1px solid var(--line);flex:none}
+header{height:58px;padding:0 16px;flex:none;gap:10px;border-bottom:1px solid var(--line)}
+aside header{border-bottom:0;gap:15px}
+.lights{display:flex;gap:6px}.lights i{height:11px;width:11px;background:#ff605a;border-radius:100%}.lights i+i{background:#ffbd44}.lights i+i+i{background:#2dcc58}
+.brand{font-weight:660;letter-spacing:-.04em;font-size:17px;gap:6px}.mark{height:23px;width:23px}
+.menu{padding:6px 11px 16px;border-bottom:1px solid var(--line);display:grid;gap:4px}
+.menu button{justify-content:start;padding:9px 10px;gap:10px}
+.menu .new{background:var(--raised);border:1px solid var(--line);margin-bottom:4px}
+.menu .new:hover{background:var(--hover)}
+kbd{font:12px var(--ui);color:var(--sub);margin-left:auto}
+.count{border-radius:5px;font-size:11px;min-width:20px;background:var(--chosen);color:var(--accent);padding:2px 6px;margin-left:auto}
+button[aria-pressed=true],button[aria-current=true]{background:var(--chosen);color:var(--accent)}
+.group{padding:18px 18px 8px;font-size:13px;color:var(--sub);font-weight:590}
+.group .ic{margin:-6px -6px -6px auto}.group svg{width:15px}
+.items{overflow:auto;flex:1;min-height:0;padding:3px 9px 9px}
+.item{width:100%;justify-content:start;text-align:left;padding:10px;gap:9px;border-radius:9px;margin-bottom:3px}
+.items.list-group{mask-image:linear-gradient(#000 calc(100% - 18px),transparent);padding-bottom:23px}.item>svg{align-self:start;margin-top:1px;width:15px;height:15px}
+.item span{display:block}.item .caption{margin-top:4px;font-size:11.5px;color:var(--sub);font-weight:430}
+.item[aria-current=true] .caption{color:var(--accent)}
+.item .clip{font-weight:540}.item[aria-current=true] .clip{font-weight:630}
+.usage{margin:0 9px 10px;display:block;text-align:left;padding:12px 10px}
+.bar{height:4px;margin-top:10px;background:var(--line);overflow:hidden;border-radius:3px}
+.bar i{background:var(--accent);height:100%;border-radius:3px}.low .bar i{background:var(--amber)}
+.status{padding:12px 18px;border-top:1px solid var(--line);justify-content:space-between;font-size:12px;line-height:1.3;color:var(--sub)}
+.dot{height:7px;width:7px;background:var(--blue);border-radius:50%}
+.headTitle{font-weight:610;font-size:15px;letter-spacing:-.02em}
+header .btn{font-size:12px;padding:6px 9px;border-color:var(--line)}
+.scroll{overflow:auto;min-height:0;overscroll-behavior:contain;flex:1}
+.feed{padding:26px var(--gutter) 18px}
+.measure{max-width:734px;margin-inline:auto}
+.prompt{max-width:90%;margin-left:auto;width:fit-content;padding:12px 16px;background:var(--hover);border-radius:15px 15px 4px 15px;line-height:1.55;overflow-wrap:anywhere;white-space:pre-wrap}
+.agent{margin:26px 0 15px;gap:9px}.agent .mark{height:21px;width:21px}
+.tag{gap:5px;white-space:nowrap}.tag svg{width:14px;height:14px}
+.tag.green{color:var(--green)}
+.message{line-height:1.62;font-size:14.5px;margin:13px 0 16px;text-wrap:pretty}
+details{color:var(--sub);font-size:12.5px}
+summary{cursor:pointer;width:fit-content;list-style:none;display:flex;gap:6px;align-items:center}
+summary::-webkit-details-marker{display:none}summary:hover{color:var(--ink)}
+summary svg{height:13px;width:13px}details[open] summary svg{transform:rotate(90deg)}
+.log{padding:5px 12px;margin:8px 3px;font-size:12px;line-height:1.85;overflow-wrap:anywhere}
+.card{border:1px solid var(--line);border-radius:11px;overflow:hidden;background:color-mix(in srgb,var(--raised) 45%,var(--paper))}
+.card>.row,.file{padding:11px 14px;font-size:12.5px}
+.card>.row{background:var(--raised)}
+.file{width:100%;justify-content:start;border-top:1px solid var(--line);border-radius:0;gap:9px}
+.file code{font-size:12px}.file>svg{color:var(--sub);width:14px}
+.blocks{display:flex;gap:2px}.blocks i{width:5px;height:10px;border-radius:1px;background:var(--green)}.blocks i.minus{background:var(--red)}
+.actions{display:flex;align-items:center;gap:8px;margin-top:16px;flex-wrap:wrap}
+.composer{padding:10px var(--gutter) 15px}
+.box{padding:12px 12px 10px;border-radius:15px;border:1px solid var(--edge);background:var(--raised);box-shadow:0 3px 12px #0001}
+.box:focus-within{border-color:var(--accent)}
+textarea{display:block;resize:none;width:100%;height:48px;outline:none;padding:1px 3px;caret-color:var(--accent)}
+textarea::placeholder,input::placeholder{color:var(--sub)}
+.tools{gap:4px}.tools button{padding:7px 6px;font-size:12px;gap:5px}.tools svg{width:14px;height:14px}
+.tools .send{height:31px;width:31px;border-radius:9px}.send svg{width:18px;height:18px}
+.foot{margin:9px 2px 0;font-size:11.5px;color:var(--sub);gap:5px}.foot svg{width:14px;height:14px}
+.request{padding:15px;background:var(--raised);border:1px solid var(--edge);border-radius:10px;line-height:1.55}
+.command{background:var(--rail);border-radius:6px;padding:10px;font-size:12px;margin:12px 0;overflow-wrap:anywhere}
+.diff{flex:1;background:var(--rail);border-left:1px solid var(--line)}
+.diff .info{padding:12px 16px;font-size:12px}
+.tabs{padding:0 10px 12px;gap:4px;flex-wrap:wrap}.tabs button{padding:6px 9px;font-size:12px}
+.code{flex:1;overflow:auto;background:var(--paper);border-block:1px solid var(--line)}
+.lines{width:max-content;min-width:100%;padding-bottom:12px}
+.ln{display:flex;white-space:pre;padding:0 10px;font-size:12px;line-height:23px;color:var(--ink)}
+.n{color:var(--sub);width:22px;text-align:right;margin-right:9px;user-select:none}
+.sign{width:16px;user-select:none}.newline{background:#50dc9012}.removed{background:#ff6a7815}.newline .sign{color:var(--green)}.removed .sign{color:var(--red)}
+.hunk{color:var(--sub);background:var(--raised);font-size:11px;padding-block:5px}.kw{color:#d4adff}.val{color:#ffd599}
+.bottom{padding:14px;display:flex;flex-direction:column;align-items:start;gap:10px}.bottom .actions{margin:0}
+dialog{margin:auto;width:min(370px,90%);max-height:82%;color:var(--ink);padding:19px;border-radius:15px;background:var(--raised);border:1px solid var(--edge);box-shadow:0 8px 50px #0006;position:absolute;inset:0;z-index:6}
+#veil{position:absolute;inset:0;background:#03050999;z-index:5}
+dialog h2{font-size:17px}dialog p{font-size:13px;line-height:1.65;color:var(--sub);margin:12px 0}dialog textarea,dialog input{height:auto;padding:10px;border:1px solid var(--edge);background:var(--paper);border-radius:8px;margin-top:12px;width:100%}
+dialog textarea{min-height:102px}dialog .items{max-height:270px;margin-top:10px;padding:0}
+#notice{position:absolute;bottom:116px;left:10px;z-index:3;width:calc(var(--sidebar) - 20px);padding:13px;background:var(--raised);border:1px solid #846742;border-radius:12px;box-shadow:0 6px 26px #0006;font-size:13px}
+#notice .ic{margin:-7px -6px -7px auto}
+#notice p{font-size:12px;color:var(--sub);margin:5px 0}#notice .accent{font-size:12px;padding:3px 0}
+#work{width:100%;display:flex;min-width:0}
+.mobile,.back,.folded, .shade{display:none}
+@container (max-width:1099px){#work.review .chat{display:none}.diff{border-left:0}}
+@container (min-width:1100px){.diff{max-width:48%}#work.review .chat{--gutter:20px}}
+@container (max-width:670px){
+ #app{--sidebar:240px;--gutter:15px;height:730px}
+ .mobile{display:flex}.desktop{display:none}
+ aside{display:none}#work.drawer aside{display:flex;position:absolute;inset:0 auto 0 0;z-index:4}
+ #work.drawer .shade{display:block;position:absolute;inset:0;background:#0008;z-index:3;width:100%}
+ header{gap:6px;padding:0 10px;height:52px}
+ .headTitle{font-size:14px}.feed{padding-top:18px}.prompt{max-width:96%}
+ .tag{font-size:11px}.agent{gap:6px}.file{padding:10px;gap:6px}.file code{font-size:11px}
+ .actions .btn{font-size:12px;padding:8px}
+ #notice{bottom:auto;top:57px;width:205px;left:auto;right:9px}
+ #app:has(#notice:not([hidden])) .chat .feed{padding-top:129px}
+ .tools{gap:0}.tools button{padding:6px 4px}
+ .foot{font-size:11px}
+}
+@container (max-width:385px){.blocks,.optional{display:none}.agent{flex-wrap:wrap}.tools .send{width:28px}.tools button{font-size:11px}.foot .clip{max-width:49%}}
+footer{display:flex;flex-wrap:wrap;align-items:center;padding:12px 0 4px;gap:8px;font-size:12px;color:var(--fg)}
+footer button{font-size:12px;padding:6px 8px;gap:6px;border:1px solid transparent}
+footer button[aria-pressed=true]{background:#8882;border-color:#8886;color:inherit}
+footer i{width:11px;height:11px;border-radius:50%}footer .push{margin-left:auto}footer .caption{opacity:.78;margin-right:6px}
+@container(max-width:600px){footer .caption{display:none}footer .push{margin-left:0}footer{gap:4px}footer button{padding:6px 4px}footer{justify-content:center}}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+
+#app{--tblr-body-font-family:var(--ui);--tblr-body-color:var(--ink);--tblr-secondary-color:var(--sub);--tblr-bg-surface:var(--raised);--tblr-border-color:var(--line);--tblr-border-width:1px;--tblr-border-radius:8px;--tblr-body-font-size:14px;--tblr-control-bg:var(--raised);--tblr-control-fg:var(--ink);--tblr-font-weight-medium:540;--tblr-primary:var(--accent)}
+[hidden],dialog:not([open]){display:none!important}
+dialog[open]{display:block}
+.menu.nav{flex-wrap:nowrap}
+.btn{--tblr-btn-padding-y:7px;--tblr-btn-padding-x:12px;--tblr-btn-line-height:18px;--tblr-btn-font-size:13px;--tblr-btn-color:var(--ink);--tblr-btn-bg:var(--raised)}
+.alert{margin:0}.list-group{display:block}.list-group-item{background:transparent;color:var(--ink)}.item.list-group-item{border:0}
+#app .count{padding:2px 5px;font-size:11px;min-width:18px;border:0}
+#app .card{display:block}.box .form-control{background:none;border:none;box-shadow:none;font-size:14px}
+.bar.progress{height:4px}#app .brand svg{stroke-width:2.4}
+</style></head>
+<body><main>
+<div id="app" data-bs-theme="dark" data-tone="Graphite">
+<div id="work"></div>
+<div id="notice" class="alert" hidden></div>
+<div id="veil" hidden></div>
+<dialog class="modal-content" id="dialog" aria-labelledby="heading"></dialog>
+</div>
+<footer><span class="caption">Dark theme · Sample data</span>
+<button data-tone="Graphite" aria-pressed="true"><i style="background:#ff9877"></i>Graphite</button>
+<button data-tone="Midnight" aria-pressed="false"><i style="background:#a9b4ff"></i>Midnight</button>
+<button data-tone="Pine" aria-pressed="false"><i style="background:#83dfcd"></i>Pine</button>
+<button data-act="alert" class="push">Preview warning</button><button data-act="reset">Reset</button></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const tabler={
+ "plus": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-plus\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M12 5l0 14\" /> <path d=\"M5 12l14 0\" /> </svg>",
+ "x": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-x\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M18 6l-12 12\" /> <path d=\"M6 6l12 12\" /> </svg>",
+ "right": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-chevron-right\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M9 6l6 6l-6 6\" /> </svg>",
+ "down": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-chevron-down\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M6 9l6 6l6 -6\" /> </svg>",
+ "arrow": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-arrow-right\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M5 12l14 0\" /> <path d=\"M13 18l6 -6\" /> <path d=\"M13 6l6 6\" /> </svg>",
+ "up": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-arrow-up\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M12 5l0 14\" /> <path d=\"M18 11l-6 -6\" /> <path d=\"M6 11l6 -6\" /> </svg>",
+ "search": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-search\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0\" /> <path d=\"M21 21l-6 -6\" /> </svg>",
+ "folder": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-folder\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2\" /> </svg>",
+ "branch": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-git-branch\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M5 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\" /> <path d=\"M5 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\" /> <path d=\"M15 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\" /> <path d=\"M7 8l0 8\" /> <path d=\"M9 18h6a2 2 0 0 0 2 -2v-5\" /> <path d=\"M14 14l3 -3l3 3\" /> </svg>",
+ "file": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-file-code\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M14 3v4a1 1 0 0 0 1 1h4\" /> <path d=\"M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2\" /> <path d=\"M10 13l-1 2l1 2\" /> <path d=\"M14 13l1 2l-1 2\" /> </svg>",
+ "check": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-check\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M5 12l5 5l10 -10\" /> </svg>",
+ "done": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-circle-check\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0\" /> <path d=\"M9 12l2 2l4 -4\" /> </svg>",
+ "clock": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-clock\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0\" /> <path d=\"M12 7v5l3 3\" /> </svg>",
+ "run": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-loader-2\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M12 3a9 9 0 1 0 9 9\" /> </svg>",
+ "ask": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-alert-circle\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0\" /> <path d=\"M12 8v4\" /> <path d=\"M12 16h.01\" /> </svg>",
+ "panel": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-layout-sidebar\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12\" /> <path d=\"M9 4l0 16\" /> </svg>",
+ "shield": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-shield-check\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M11.46 20.846a12 12 0 0 1 -7.96 -14.846a12 12 0 0 0 8.5 -3a12 12 0 0 0 8.5 3a12 12 0 0 1 -.09 7.06\" /> <path d=\"M15 19l2 2l4 -4\" /> </svg>",
+ "terminal": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-terminal-2\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M8 9l3 3l-3 3\" /> <path d=\"M13 15l3 0\" /> <path d=\"M3 6a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -12\" /> </svg>",
+ "meter": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-gauge\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0\" /> <path d=\"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0\" /> <path d=\"M13.41 10.59l2.59 -2.59\" /> <path d=\"M7 12a5 5 0 0 1 5 -5\" /> </svg>",
+ "diff": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-git-compare\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M4 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\" /> <path d=\"M16 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\" /> <path d=\"M11 6h5a2 2 0 0 1 2 2v8\" /> <path d=\"M14 9l-3 -3l3 -3\" /> <path d=\"M13 18h-5a2 2 0 0 1 -2 -2v-8\" /> <path d=\"M10 15l3 3l-3 3\" /> </svg>",
+ "stop": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-square\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14\" /> </svg>",
+ "lock": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-lock\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6\" /> <path d=\"M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0\" /> <path d=\"M8 11v-4a4 4 0 1 1 8 0v4\" /> </svg>",
+ "more": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-dots\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0\" /> <path d=\"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0\" /> <path d=\"M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0\" /> </svg>",
+ "inbox": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-inbox\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12\" /> <path d=\"M4 13h3l3 3h4l3 -3h3\" /> </svg>",
+ "edit": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-edit\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M7 7h-1a2 2 0 0 0 -2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2 -2v-1\" /> <path d=\"M20.385 6.585a2.1 2.1 0 0 0 -2.97 -2.97l-8.415 8.385v3h3l8.385 -8.415\" /> <path d=\"M16 5l3 3\" /> </svg>",
+ "mark": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-waveform\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M4 10.5v3\" /> <path d=\"M8 7v10\" /> <path d=\"M12 8v8\" /> <path d=\"M16 4v16\" /> <path d=\"M20 10v4\" /> </svg>",
+ "Codex": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-brand-openai\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M11.217 19.384a3.501 3.501 0 0 0 6.783 -1.217v-5.167l-6 -3.35\" /> <path d=\"M5.214 15.014a3.501 3.501 0 0 0 4.446 5.266l4.34 -2.534v-6.946\" /> <path d=\"M6 7.63c-1.391 -.236 -2.787 .395 -3.534 1.689a3.474 3.474 0 0 0 1.271 4.745l4.263 2.514l6 -3.348\" /> <path d=\"M12.783 4.616a3.501 3.501 0 0 0 -6.783 1.217v5.067l6 3.45\" /> <path d=\"M18.786 8.986a3.501 3.501 0 0 0 -4.446 -5.266l-4.34 2.534v6.946\" /> <path d=\"M18 16.302c1.391 .236 2.787 -.395 3.534 -1.689a3.474 3.474 0 0 0 -1.271 -4.745l-4.308 -2.514l-5.955 3.42\" /> </svg>",
+ "Claude": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-brand-claude\" > <path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /> <path d=\"M12 12h-8.84\" /> <path d=\"M12 12l-7.48 -4.86\" /> <path d=\"M12 12l-3.95 -8.09\" /> <path d=\"M12 12l1.48 -8.41\" /> <path d=\"M12 12l5.85 -6.72\" /> <path d=\"M12 12l8.69 -1.22\" /> <path d=\"M12 12l8.68 2.33\" /> <path d=\"M12 12l6.89 5.79\" /> <path d=\"M12 12l4.12 7.76\" /> <path d=\"M12 12l-.47 8.93\" /> <path d=\"M12 12l-4.96 7.36\" /> <path d=\"M12 12l-7 4.72\" /> </svg>"
+}
+const i=(k,c='')=>tabler[k].replace('class="icon ','class="'+c+' icon ')
+const mark=i('mark','mark')
+const brand='<span class="brand row">'+mark+'Cadence</span>',lights='<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>'
+const esc=t=>String(t).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const icon=(k,a,title,c='')=>'<button type="button" class="ic nav-link '+c+'" data-act="'+a+'" title="'+title+'" aria-label="'+title+'">'+i(k)+'</button>'
+const btn=(a,t,k='',c='btn')=>'<button type="button" class="nav-link '+c+'" data-act="'+a+'">'+(k?i(k):'')+t+'</button>'
+const src=[
+'@@ -6,9 +6,18 @@',
+' export async function request(url: string) {',
+'-  const res = await fetch(url)',
+'-  if (!res.ok) throw new Error(res.statusText)',
+'-  return res',
+'-}',
+'+  const maxRetries = 3',
+'+  for (let n = 0; ; n++) {',
+'+    const res = await fetch(url)',
+'+    if (res.ok) return res',
+'+',
+'+    if (res.status < 500 || n >= maxRetries) {',
+'+      throw new Error(res.statusText)',
+'+    }',
+'+',
+'+    const delay = 250 * 2 ** n',
+'+    await sleep(delay)',
+'+  }',
+'+}',
+' ',
+' function sleep(ms: number) {',
+'   return new Promise(r => setTimeout(r, ms))',
+' }']
+const tests=['@@ -32,0 +33,18 @@',"+it('stops after three retries', async () => {",'+  mockStatus(503)',"+  await expect(request('/')).rejects.toThrow()",'+  expect(fetch).toHaveBeenCalledTimes(4)','+})','+',"+it('fails immediately on 400', async () => {",'+  mockStatus(400)',"+  await expect(request('/')).rejects.toThrow()",'+  expect(fetch).toHaveBeenCalledTimes(1)','+})','+',"+it('backs off before retrying', async () => {",'+  mockStatuses(503, 200)',"+  await request('/')",'+  expect(sleep).toHaveBeenCalledWith(250)','+})','+']
+function codeView(){
+let a=file?tests:src,old=file?32:6,n=file?33:6
+return '<div class="code"><div class="lines">'+a.map(l=>{
+const s=l[0],k=s==='+'?'newline':s==='-'?'removed':s==='@'?'hunk':''
+if(!k||s==='-')old++
+let no=s==='-'?old-1:s==='@'?'':n++
+let text=s==='@'?l:l.slice(1)
+return '<div class="ln '+k+'"><span class="n">'+no+'</span><span class="sign">'+(s==='@'?'':s)+'</span><span>'+esc(text).replace(/\b(const|return|await|async|function|export|new|throw|for|if)\b/g,'<span class="kw">$1</span>').replace(/\b(0|1|2|3|4|250|400|500|503)\b/g,'<span class="val">$1</span>')+'</span></div>'
+}).join('')+'</div></div>'}
+const states={
+ Review:['done','green','Ready for review'],Running:['run','blue','Running'],Approval:['ask','amber','Needs approval'],Paused:['clock','amber','Paused'],Queued:['clock','muted','Queued'],Applied:['check','green','Applied'],Stopped:['stop','muted','Stopped']}
+const seed=[
+ ['Retry failed requests','retry-backoff','Review','Codex','Add exponential backoff to failed API requests. Cap it at three retries and cover the edge cases.','I added exponential backoff for server errors. Requests retry up to three times, starting at 250 ms. Client errors fail immediately.'],
+ ['Fix sign-in redirect','sign-in','Running','Claude','Restore the original URL after sign-in.','I’m tracing how the callback restores the original URL and checking the redirect tests.'],
+ ['Update search index','search-index','Approval','Codex','Rebuild the local search index and check the results.','The index schema is ready. I need permission to run the rebuild.'],
+ ['Add loading states','loading','Running','Codex','Improve loading feedback on the projects page.','I’m checking the empty and slow network states in the projects list.'],
+ ['Export audit log','export-log','Paused','Claude','Export the audit log as CSV.','The connection was interrupted. The worktree is preserved and the previous process has exited.'],
+ ['Cache workspace data','cache','Queued','Codex','Cache the workspace query.'],
+ ['Sync keyboard shortcuts','shortcuts','Queued','Claude','Sync shortcut preferences.'],
+ ['Add invite links','invite','Queued','Codex','Add invite links for projects.'],
+ ['Organize settings','settings','Queued','Codex','Simplify settings navigation.'],
+ ['Clean up imports','imports','Queued','Codex','Remove unused imports.']]
+let tasks,sel,file,review,filtered,rail,drawer,restore,notice
+function reset(){
+ tasks=seed.map(([title,branch,state,agent,goal,reply],j)=>({title,branch,state,agent,goal,reply,usage:[47,31,27,14,38][j]||0,draft:''}))
+ sel=file=0;review=filtered=drawer=false;rail=true;notice=false;render()
+}
+const current=()=>tasks[sel],need=t=>['Approval','Review','Paused'].includes(t.state)
+function badge(t){const [glyph,color,label]=states[t.state];return '<span class="tag '+color+'">'+i(glyph)+label+'</span>'}
+function list(search=null){
+ return tasks.map((t,j)=>{
+ if(search!==null? !t.title.toLowerCase().includes(search.toLowerCase()):filtered&&!need(t))return ''
+ const [glyph,color,label]=states[t.state]
+ return '<button class="item list-group-item" aria-current="'+(j===sel)+'" data-act="task:'+j+'" title="'+esc(t.title)+'">'+i(glyph,color)+'<span class="grow"><span class="clip">'+esc(t.title)+'</span><span class="caption">'+label+' · '+t.agent+'</span></span></button>'
+ }).join('')||'<p class="small" style="padding:10px">No matching tasks</p>'
+}
+function meter(t){
+ return '<div class="row">'+i('meter')+'Task tokens<b class="push '+(t.usage>=90?'amber':'')+'">'+t.usage+'%</b></div><div class="bar progress"><i class="progress-bar" style="width:'+t.usage+'%"></i></div>'
+}
+function sidebar(t){
+ const count=s=>tasks.filter(x=>x.state===s).length
+ return '<aside class="'+(rail?'':'folded')+'"><header>'+lights+brand+icon('x','toggle','Close sidebar','push mobile')+'</header>'+
+ '<div class="menu nav">'+btn('new','New task<kbd>⌘ N</kbd>','edit','new')+btn('search','Search<kbd>⌘ K</kbd>','search','muted')+'<button class="nav-link" data-act="filter" aria-pressed="'+filtered+'">'+i('inbox')+'Needs you<span class="count badge">'+tasks.filter(need).length+'</span></button></div>'+
+ '<div class="row group">'+i('folder')+'Atlas'+(filtered?btn('filter','Show all','','push small'):icon('plus','new','New task in Atlas','push'))+'</div>'+
+ '<div class="items list-group">'+list()+'</div><button class="usage nav-link '+(t.usage>=90?'low':'')+'" data-act="usage">'+meter(t)+'</button><div class="row status"><span class="row"><i class="dot"></i>'+count('Running')+' running</span>'+count('Queued')+' queued</div></aside><button class="shade nav-link" data-act="toggle" aria-label="Close sidebar"></button>'
+}
+const stats='<span class="green push">+31</span><span class="red">−4</span>'
+const files=['retry.ts','retry.test.ts']
+function changes(t){
+ return '<div class="card"><div class="row"><b>2 files changed</b>'+stats+'</div>'+
+ files.map((name,j)=>'<button class="file list-group-item" data-act="file:'+j+'">'+i('file')+'<code class="clip">'+name+'</code><span class="green push">+'+(j?18:13)+'</span><span class="red">'+(j?'':'−4')+'</span><span class="blocks"><i></i><i></i><i></i><i></i><i class="'+(j?'':'minus')+'"></i></span>'+i('right')+'</button>').join('')+'</div>'+
+ '<div class="actions">'+btn('file:0','Review changes','diff','btn primary')+verify(t)+'</div>'
+}
+function verify(t){return t.state==='Applied'?'':t.checked?'<span class="tag green">'+i('shield')+'No blockers on v1</span>':btn('verify','Ask reviewer','shield')}
+function response(t){
+ if(t.state==='Approval')return '<div class="request alert"><b class="amber">Allow this command once?</b><div class="command mono">npm run index:local</div>Atlas · task/search-index<p class="small">Runs a project script that can overwrite the local search index. A worktree does not restrict shell access.</p><div class="actions">'+btn('deny','Deny')+btn('approve','Allow once','check','btn primary')+'</div></div>'
+ if(['Review','Applied'].includes(t.state))return changes(t)
+ if(t.state==='Running'||t.state==='Queued')return btn('stop',t.state==='Running'?'Stop run':'Cancel task','stop')
+ return btn('resume','Resume','run')
+}
+function chat(t){
+ const complete=['Review','Applied'].includes(t.state)
+ return '<div class="col grow chat"><header>'+icon('panel','toggle','Toggle task sidebar')+'<span class="headTitle clip" title="'+esc(t.title)+'">'+esc(t.title)+'</span><span class="push"></span>'+btn('usage',t.usage+'%','meter','small mobile')+icon('terminal','terminal','Terminal in task worktree','desktop')+icon('more','options','Task options')+'</header>'+
+ '<div class="scroll feed"><div class="measure"><div class="prompt">'+esc(t.goal)+'</div>'+
+ '<div class="row agent">'+i(t.agent,'mark')+'<b>'+t.agent+'</b><span class="push"></span>'+badge(t)+'</div>'+
+ (complete?'<details><summary>'+i('right')+'Worked for 1m 24s · 8 steps</summary><div class="log">Read the API client and test helpers<br>Edited retry.ts and retry.test.ts<br><code>npm test -- retry</code><br>12 tests passed · 1.8s</div></details>':'')+
+ '<p class="message">'+esc(t.state==='Queued'?'Waiting for an available agent slot. This task has not started.':t.reply)+'</p>'+
+ (complete?'<div class="row small green" style="margin:0 0 12px">'+i('done')+'12 tests passed <span class="muted">· 1.8s</span></div>':'')+response(t)+'</div></div>'+
+ '<div class="composer"><div class="measure"><div class="box"><textarea id="draft" class="form-control" aria-label="Follow-up message" placeholder="Ask '+t.agent+' to make a change…">'+esc(t.draft)+'</textarea><div class="tools">'+btn('provider',t.agent+i('down'),'','')+btn('permissions','Supervised','shield','muted')+icon('up','send','Send follow-up','primary push send')+'</div></div>'+
+ '<div class="foot">'+i('branch')+'<span class="clip">task/'+t.branch+'</span><span class="push"></span>'+i('lock')+'Isolated worktree</div></div></div></div>'
+}
+function diff(t){
+ return '<div class="col diff"><header><b>Changes</b>'+stats+icon('x','back','Close changes')+'</header><div class="row info muted">'+i('branch')+'main → v1 · src/api</div><div class="row tabs nav">'+files.map((f,j)=>'<button class="nav-link" data-act="file:'+j+'" aria-pressed="'+(file===j)+'">'+i('file')+f+'</button>').join('')+'</div>'+codeView()+
+ '<div class="bottom"><span class="tag green">'+i('done')+'12 tests passed on v1</span>'+(t.state==='Applied'?'<b>Applied to main</b>':'<div class="actions">'+verify(t)+btn('apply','Apply locally','branch','btn primary')+'</div>')+'</div></div>'
+}
+function notify(){
+ const el=$('notice'),t=current()
+ el.hidden=!notice||drawer||review||!rail
+ el.innerHTML=el.hidden?'':'<div class="row amber"><b role="status">8% of budget left</b>'+icon('x','dismiss','Dismiss usage warning')+'</div><p>1,600 task tokens left</p>'+btn('usage','View usage '+i('arrow'),'','accent')
+}
+function render(){
+ const t=current()
+ const old=$('work').querySelector('aside .items')?.scrollTop||0
+ $('work').className=(review?'review ':'')+(drawer?'drawer':'')
+ $('work').innerHTML=sidebar(t)+chat(t)+(review?diff(t):'')
+ $('work').querySelector('aside .items').scrollTop=old
+ notify()
+}
+function closeDialog(){
+ $('dialog').close();$('work').inert=$('notice').inert=false;$('veil').hidden=true
+ if(restore?.isConnected)restore.focus({preventScroll:true})
+ else if(restore?.dataset.act==='usage')[...document.querySelectorAll('[data-act=usage]')].find(b=>b.offsetWidth)?.focus({preventScroll:true})
+}
+function modal(title,body){
+ if(!$('dialog').open)restore=document.activeElement
+ $('veil').hidden=false;$('work').inert=$('notice').inert=true
+ $('dialog').innerHTML='<div class="row"><h2 id="heading">'+title+'</h2>'+icon('x','close','Close','push')+'</div>'+body
+ if(!$('dialog').open)$('dialog').show()
+ const target=$('dialog').querySelector('textarea,input')||$('dialog').querySelector('button')
+ target.focus({preventScroll:true})
+}
+function confirmAction(title,body,action,label){modal(title,'<p>'+body+'</p><div class="actions">'+btn('close','Cancel')+btn(action,label,'','btn primary')+'</div>')}
+function choose(j){
+ sel=j;file=0;drawer=review=notice=false
+ render()
+}
+function change(state,reply){const t=current();t.state=state;t.reply=reply;review=false;render()}
+function act(a){
+ const [key,value]=a.split(':'),t=current()
+ if($('dialog').open)closeDialog()
+ switch(key){
+ case 'close':break
+ case 'toggle':
+  if($('app').clientWidth<=670)drawer=!drawer
+  else rail=!rail
+  render();break
+ case 'filter':filtered=!filtered;render();document.querySelector('aside .items').scrollTop=0;break
+ case 'search':modal('Find a task','<input class="form-control" type="search" id="query" aria-label="Task title" placeholder="Search Atlas…"><div class="items list-group" id="results">'+list('')+'</div>');break
+ case 'task':choose(Number(value));break
+ case 'file':file=Number(value);review=true;notice=false;render();break
+ case 'back':review=false;render();break
+ case 'usage':notice=false;modal('Task usage','<p>'+esc(t.title)+'</p>'+meter(t)+'<p>'+(t.usage*200).toLocaleString('en-US')+' of 20,000 tokens used. This budget is specific to this task. Account limits and context are separate.</p><p>Warn at 90% · Pause new steps at 100%</p>'+btn('alert','Preview warning','meter'));notify();break
+ case 'alert':t.usage=92;drawer=review=false;notice=rail=true;render();break
+ case 'dismiss':{const inside=$('notice').contains(document.activeElement);notice=false;notify();if(inside)[...document.querySelectorAll('[data-act=usage]')].find(b=>b.offsetWidth)?.focus({preventScroll:true});break}
+ case 'terminal':modal('Open in Terminal','<p>The desktop app would open your external terminal in this task’s isolated worktree.</p><div class="command mono">Atlas · task/'+t.branch+'</div><p>This mockup does not start a shell.</p>');break
+ case 'options':modal('Task options','<p>'+esc(t.title)+'</p><div class="actions">'+btn('usage','Usage','meter')+btn('terminal','Terminal','terminal')+btn('permissions','Permissions','shield')+btn('new','New task','plus')+'</div>');break
+ case 'provider':modal(t.agent,'<p>One agent is assigned to this task. A review opens a fresh session. Sending code to another provider requires explicit permission.</p><p>Cadence analytics off · The selected provider receives your request in the planned app. This demo sends nothing.</p>');break
+ case 'permissions':modal('Supervised access','<p>Additional permissions require your approval. The task has its own Git worktree. Shell commands may still affect files outside it.</p><div class="command mono">Atlas · task/'+t.branch+'</div>');break
+ case 'verify':confirmAction('Independent review','Start a fresh read-only '+t.agent+' session for v1? It uses additional tokens from the task budget. This preview simulates the review.','verified','Start review');break
+ case 'verified':t.checked=true;render();break
+ case 'apply':confirmAction('Apply v1 to main?','Create one local commit from the previewed snapshot. Keep the task branch. Nothing will be pushed. This preview changes no files.','applied','Apply locally');break
+ case 'applied':change('Applied','Applied v1 as one local commit to main. The task branch is still available.');break
+ case 'deny':case 'stop':change('Stopped',key==='deny'?'Command denied. No changes were made.':'Stopped. The task worktree is preserved.');break
+ case 'approve':case 'resume':change('Running',key==='approve'?'Rebuilding the local index. Permission applies to this command only.':'Resumed in the existing worktree.');break
+ case 'new':modal('New task','<form id="create"><textarea id="goal" class="form-control" aria-label="Task goal" placeholder="What should Codex work on?" required maxlength="400"></textarea><p>Atlas · New worktree from main · One agent</p><button class="btn primary" type="submit">Create task</button></form>');break
+ case 'send':
+  if(!t.draft.trim())return $('draft').focus()
+  t.goal=t.draft.trim();t.draft='';t.checked=false;change('Running','I’m working on the follow-up in this worktree. Previous review results cover only the earlier snapshot.');break
+ case 'reset':reset();document.querySelector('aside .items').scrollTop=0;break
+ }
+}
+document.addEventListener('input',e=>{
+ if(e.target.id==='draft')current().draft=e.target.value
+ if(e.target.id==='query')$('results').innerHTML=list(e.target.value)
+})
+document.addEventListener('submit',e=>{
+ e.preventDefault()
+ const goal=$('goal').value.trim();if(!goal)return
+ closeDialog()
+ tasks.push({title:goal.slice(0,42),agent:'Codex',goal,branch:'demo-'+tasks.length,draft:'',state:'Queued',usage:0})
+ filtered=false;choose(tasks.length-1);document.querySelector('aside [aria-current=true]')?.scrollIntoView({block:'nearest'})
+})
+document.addEventListener('click',e=>{
+ if(e.target.id==='veil')return closeDialog()
+ const b=e.target.closest('button');if(!b)return
+ if(b.dataset.tone){
+  $('app').dataset.tone=b.dataset.tone
+  document.querySelectorAll('button[data-tone]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))
+ }else if(b.dataset.act)act(b.dataset.act)
+})
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){
+  if($('dialog').open)closeDialog()
+  else if(drawer)act('toggle')
+  else if(notice)act('dismiss')
+  else if(review)act('back')
+ }
+ if($('dialog').open&&e.key==='Tab'){
+  const nodes=[...$('dialog').querySelectorAll('button,input,textarea')]
+  if(e.shiftKey&&document.activeElement===nodes[0]){nodes.at(-1).focus();e.preventDefault()}
+  else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){nodes[0].focus();e.preventDefault()}
+ }
+ if(e.key==='Enter'&&e.target.id==='draft'&&!e.shiftKey&&!e.isComposing){e.preventDefault();act('send')}
+ if((e.metaKey||e.ctrlKey)&&['k','n'].includes(e.key.toLowerCase())){e.preventDefault();act(e.key.toLowerCase()==='k'?'search':'new')}
+})
+reset()
+</script></body></html>

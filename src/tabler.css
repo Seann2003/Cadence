@@ -1,0 +1,389 @@
+/* Tabler Core 1.8.4 · component CSS subset and Tabler Icons 3.59.0 · outline SVG subset
+The MIT License (MIT)
+
+Copyright (c) 2018-2026 The Tabler Authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+*/
+
+@layer tabler {
+.form-control {
+  --tblr-control-min-height: calc(var(--tblr-control-line-height) + var(--tblr-control-padding-y) * 2 + var(--tblr-control-border-width) * 2);
+  --tblr-control-padding-y: var(--tblr-btn-input-padding-y);
+  --tblr-control-padding-x: var(--tblr-btn-input-padding-x);
+  --tblr-control-font-size: var(--tblr-btn-input-font-size);
+  --tblr-control-line-height: var(--tblr-btn-input-line-height);
+  --tblr-control-fg: var(--tblr-btn-input-fg);
+  --tblr-control-bg: var(--tblr-btn-input-bg);
+  --tblr-control-border-width: var(--tblr-border-width);
+  --tblr-control-border-color: var(--tblr-border-color);
+  --tblr-control-border-radius: var(--tblr-btn-input-border-radius);
+  --tblr-control-box-shadow: var(--tblr-shadow-input);
+  --tblr-control-focus-fg: var(--tblr-control-fg);
+  --tblr-control-focus-bg: var(--tblr-control-bg);
+  --tblr-control-focus-border-color: var(--tblr-focus-ring-color);
+  --tblr-control-placeholder-color: var(--tblr-tertiary);
+  --tblr-control-disabled-color: var(--tblr-secondary);
+  --tblr-control-disabled-bg: var(--tblr-bg-forms-disabled);
+  --tblr-control-disabled-border-color: var(--tblr-control-border-color);
+  --tblr-control-action-bg: var(--tblr-tertiary-bg);
+  --tblr-control-action-hover-bg: var(--tblr-secondary-bg);
+  --tblr-control-transition: border-color 0.15s ease-in-out, outline-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+}
+.form-control {
+  display: block;
+  width: 100%;
+  padding: var(--tblr-control-padding-y) var(--tblr-control-padding-x);
+  font-family: var(--tblr-body-font-family);
+  font-size: var(--tblr-control-font-size);
+  font-weight: 400;
+  line-height: var(--tblr-control-line-height);
+  color: var(--tblr-control-fg);
+  appearance: none;
+  background-color: var(--tblr-control-bg);
+  background-clip: padding-box;
+  border: var(--tblr-control-border-width) solid var(--tblr-control-border-color);
+  border-radius: var(--tblr-control-border-radius);
+  box-shadow: var(--tblr-control-box-shadow);
+}
+.form-control {
+  outline-color: transparent;
+}
+.btn {
+  --tblr-btn-padding-x: 1rem;
+  --tblr-btn-padding-y: 0.5625rem;
+  --tblr-btn-font-family: var(--tblr-body-font-family);
+  --tblr-btn-font-size: 0.875rem;
+  --tblr-btn-font-weight: var(--tblr-font-weight-medium);
+  --tblr-btn-line-height: 1.25rem;
+  --tblr-btn-color: var(--tblr-body-color);
+  --tblr-btn-bg: transparent;
+  --tblr-btn-border-width: var(--tblr-border-width);
+  --tblr-btn-border-color: transparent;
+  --tblr-btn-border-radius: var(--tblr-border-radius);
+  --tblr-btn-hover-color: var(--tblr-btn-color);
+  --tblr-btn-active-color: var(--tblr-btn-color);
+  --tblr-btn-hover-border-color: transparent;
+  --tblr-btn-box-shadow: var(--tblr-shadow-input);
+  --tblr-btn-disabled-opacity: 0.4;
+  --tblr-btn-disabled-color: var(--tblr-btn-color);
+  --tblr-btn-disabled-bg: var(--tblr-btn-bg);
+  --tblr-btn-disabled-border-color: var(--tblr-btn-border-color);
+  --tblr-btn-active-shadow: 0 0 0 #000;
+  --tblr-btn-transition-property: color, background-color, border-color, outline-color, box-shadow;
+  --tblr-btn-transition-duration: 0.15s;
+  --tblr-btn-transition-timing: ease-in-out;
+  display: inline-block;
+  padding: var(--tblr-btn-padding-y) var(--tblr-btn-padding-x);
+  font-family: var(--tblr-btn-font-family);
+  font-size: var(--tblr-btn-font-size);
+  font-weight: var(--tblr-btn-font-weight);
+  line-height: var(--tblr-btn-line-height);
+  color: var(--tblr-btn-color);
+  text-align: center;
+  vertical-align: middle;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  border: var(--tblr-btn-border-width) solid var(--tblr-btn-border-color);
+  border-radius: var(--tblr-btn-border-radius);
+  background-color: var(--tblr-btn-bg);
+  box-shadow: var(--tblr-btn-box-shadow);
+  transition-property: var(--tblr-btn-transition-property);
+  transition-duration: var(--tblr-btn-transition-duration);
+  transition-timing-function: var(--tblr-btn-transition-timing);
+}
+.btn {
+  outline-color: transparent;
+}
+.nav {
+  --tblr-nav-link-padding-x: 0.75rem;
+  --tblr-nav-link-padding-y: 0.5rem;
+  --tblr-nav-link-font-size: var(--tblr-body-font-size);
+  --tblr-nav-link-font-weight: ;
+  --tblr-nav-link-color: var(--tblr-secondary-color);
+  --tblr-nav-link-hover-color: var(--tblr-link-hover-color);
+  --tblr-nav-link-disabled-color: var(--tblr-disabled-color);
+  --tblr-nav-bordered-border-width: var(--tblr-border-width);
+  --tblr-nav-bordered-border-color: var(--tblr-border-color);
+  --tblr-nav-bordered-margin-x: 1.25rem;
+  --tblr-nav-bordered-link-active-color: var(--tblr-primary-text);
+  --tblr-nav-bordered-link-active-border-color: var(--tblr-primary);
+  --tblr-nav-bordered-link-active-border-width: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  padding-inline-start: 0;
+  margin-bottom: 0;
+  list-style: none;
+}
+.nav-link {
+  display: block;
+  padding: var(--tblr-nav-link-padding-y) var(--tblr-nav-link-padding-x);
+  font-size: var(--tblr-nav-link-font-size);
+  font-weight: var(--tblr-nav-link-font-weight);
+  color: var(--tblr-nav-link-color);
+  background: none;
+  border: 0;
+}
+.nav-link {
+  outline-color: transparent;
+}
+.card {
+  --tblr-card-spacer-y: 1.25rem;
+  --tblr-card-spacer-x: 1.25rem;
+  --tblr-card-title-spacer-y: 1.25rem;
+  --tblr-card-title-color: ;
+  --tblr-card-subtitle-color: ;
+  --tblr-card-border-width: var(--tblr-border-width);
+  --tblr-card-border-color: var(--tblr-border-color-translucent);
+  --tblr-card-border-radius: var(--tblr-border-radius-lg);
+  --tblr-card-box-shadow: var(--tblr-shadow-card);
+  --tblr-card-inner-border-radius: calc(var(--tblr-border-radius-lg) - (var(--tblr-border-width)));
+  --tblr-card-cap-padding-y: 1.25rem;
+  --tblr-card-cap-padding-x: 1.25rem;
+  --tblr-card-cap-bg: var(--tblr-fill-quaternary);
+  --tblr-card-cap-color: inherit;
+  --tblr-card-height: ;
+  --tblr-card-color: inherit;
+  --tblr-card-bg: var(--tblr-bg-surface);
+  --tblr-card-img-overlay-padding: 1rem;
+  --tblr-card-group-margin: 1.5rem;
+  --tblr-card-header-tabs-bg: var(--tblr-fill-quaternary);
+  --tblr-card-stamp-opacity: 0.2;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: var(--tblr-card-height);
+  color: var(--tblr-body-color);
+  word-wrap: break-word;
+  background-color: var(--tblr-card-bg);
+  background-clip: border-box;
+  border: var(--tblr-card-border-width) solid var(--tblr-card-border-color);
+  border-radius: var(--tblr-card-border-radius);
+  box-shadow: var(--tblr-card-box-shadow);
+}
+.progress {
+  --tblr-progress-height: 0.5rem;
+  --tblr-progress-font-size: 0.65625rem;
+  --tblr-progress-bg: var(--tblr-fill-secondary);
+  --tblr-progress-border-radius: var(--tblr-border-radius);
+  --tblr-progress-box-shadow: var(--tblr-box-shadow-inset);
+  --tblr-progress-bar-bg: var(--tblr-primary);
+  --tblr-progress-bar-transition: width 0.6s ease;
+  display: flex;
+  height: var(--tblr-progress-height);
+  overflow: hidden;
+  font-size: var(--tblr-progress-font-size);
+  background-color: var(--tblr-progress-bg);
+  border-radius: var(--tblr-progress-border-radius);
+  box-shadow: var(--tblr-progress-box-shadow);
+}
+.progress-bar {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--tblr-progress-bar-color, var(--tblr-progress-bar-fg, var(--tblr-primary-fg)));
+  text-align: center;
+  white-space: nowrap;
+  background-color: var(--tblr-progress-bar-bg);
+}
+.list-group {
+  --tblr-list-group-color: var(--tblr-body-color);
+  --tblr-list-group-bg: inherit;
+  --tblr-list-group-border-color: var(--tblr-border-color);
+  --tblr-list-group-border-width: var(--tblr-border-width);
+  --tblr-list-group-border-radius: var(--tblr-border-radius);
+  --tblr-list-group-item-padding-x: 1.25rem;
+  --tblr-list-group-item-padding-y: 1rem;
+  --tblr-list-group-action-color: inherit;
+  --tblr-list-group-action-hover-color: var(--tblr-emphasis-color);
+  --tblr-list-group-action-hover-bg: var(--tblr-hover-bg);
+  --tblr-list-group-action-active-color: var(--tblr-body-color);
+  --tblr-list-group-action-active-bg: var(--tblr-active-bg);
+  --tblr-list-group-disabled-color: var(--tblr-secondary-color);
+  --tblr-list-group-disabled-bg: inherit;
+  --tblr-list-group-active-color: inherit;
+  --tblr-list-group-active-bg: var(--tblr-active-bg);
+  --tblr-list-group-active-border-color: var(--tblr-border-color);
+  --tblr-list-group-header-color: var(--tblr-secondary-color);
+  --tblr-list-group-header-bg: var(--tblr-fill-tertiary);
+  display: flex;
+  flex-direction: column;
+  padding-inline-start: 0;
+  margin-bottom: 0;
+  border-radius: var(--tblr-list-group-border-radius);
+}
+.list-group-item {
+  position: relative;
+  display: block;
+  padding: var(--tblr-list-group-item-padding-y) var(--tblr-list-group-item-padding-x);
+  color: var(--tblr-list-group-color);
+  background-color: var(--tblr-list-group-bg);
+  border: var(--tblr-list-group-border-width) solid var(--tblr-list-group-border-color);
+}
+.modal-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  color: var(--tblr-modal-color);
+  pointer-events: auto;
+  background-color: var(--tblr-modal-bg);
+  background-clip: padding-box;
+  border: var(--tblr-modal-border-width) solid var(--tblr-modal-border-color);
+  border-radius: var(--tblr-modal-border-radius);
+  box-shadow: var(--tblr-modal-box-shadow);
+  outline: 0;
+}
+.alert {
+  --tblr-alert-variant-color: var(--tblr-body-color);
+  --tblr-alert-variant-text: var(--tblr-alert-variant-color);
+  --tblr-alert-color: var(--tblr-alert-variant-text);
+  --tblr-alert-bg: color-mix(in oklab, var(--tblr-alert-variant-color) 16%, var(--tblr-bg-surface));
+  --tblr-alert-padding-x: 1rem;
+  --tblr-alert-padding-y: 0.75rem;
+  --tblr-alert-margin-bottom: 1rem;
+  --tblr-alert-border-color: color-mix(in oklab, var(--tblr-alert-variant-color) 20%, var(--tblr-bg-surface));
+  --tblr-alert-border: var(--tblr-border-width) solid var(--tblr-alert-border-color);
+  --tblr-alert-border-radius: var(--tblr-border-radius);
+  --tblr-alert-link-color: inherit;
+  --tblr-alert-heading-font-weight: var(--tblr-font-weight-medium);
+  --tblr-alert-heading-margin-bottom: 0.25rem;
+  --tblr-alert-icon-size: 1.25rem;
+  --tblr-alert-padding-inline-end: 3rem;
+  --tblr-alert-gap: 1rem;
+  position: relative;
+  padding: var(--tblr-alert-padding-y) var(--tblr-alert-padding-x);
+  margin-bottom: var(--tblr-alert-margin-bottom);
+  color: var(--tblr-alert-color);
+  background-color: color-mix(in oklab, var(--tblr-alert-bg), var(--tblr-bg-surface));
+  border: var(--tblr-border-width) var(--tblr-border-style) var(--tblr-alert-border-color);
+  border-radius: var(--tblr-alert-border-radius);
+}
+.badge {
+  --tblr-badge-padding-x: 0.5em;
+  --tblr-badge-padding-y: 0.25em;
+  --tblr-badge-font-size: 0.85714285em;
+  --tblr-badge-font-weight: var(--tblr-font-weight-medium);
+  --tblr-badge-color: var(--tblr-secondary-color);
+  --tblr-badge-border-radius: var(--tblr-border-radius);
+  --tblr-badge-icon-size: 1em;
+  --tblr-badge-line-height: 1;
+  --tblr-badge-gap: 0.25rem;
+  display: inline-flex;
+  gap: var(--tblr-badge-gap);
+  align-items: center;
+  justify-content: center;
+  min-width: calc(1em + var(--tblr-badge-padding-y) * 2 + 2px);
+  padding: var(--tblr-badge-padding-y) var(--tblr-badge-padding-x);
+  overflow: hidden;
+  font-size: var(--tblr-badge-font-size);
+  font-weight: var(--tblr-badge-font-weight);
+  line-height: var(--tblr-badge-line-height);
+  color: var(--tblr-badge-color);
+  text-align: center;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  vertical-align: bottom;
+  -webkit-user-select: none;
+  user-select: none;
+  background: var(--tblr-fill-tertiary);
+  border: var(--tblr-border-width) var(--tblr-border-style) transparent;
+  border-radius: var(--tblr-badge-border-radius);
+}
+.btn {
+  --tblr-btn-icon-size: 1.25rem;
+  --tblr-btn-icon-color: inherit;
+  --tblr-btn-bg: var(--tblr-bg-surface);
+  --tblr-btn-color: var(--tblr-body-color);
+  --tblr-btn-border-color: var(--tblr-border-color);
+  --tblr-btn-hover-bg: light-dark(color-mix(in oklab, var(--tblr-body-color) 6%, var(--tblr-bg-surface)), color-mix(in oklab, var(--tblr-body-color) 8%, var(--tblr-bg-surface)));
+  --tblr-btn-hover-border-color: var(--tblr-border-active-color);
+  --tblr-btn-active-color: var(--tblr-primary-text);
+  --tblr-btn-active-bg: light-dark(color-mix(in oklab, var(--tblr-primary) 4%, var(--tblr-bg-surface)), color-mix(in oklab, var(--tblr-primary) 12%, var(--tblr-bg-surface)));
+  --tblr-btn-active-border-color: var(--tblr-primary);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(var(--tblr-btn-line-height) * 1 + var(--tblr-btn-padding-y) * 2 + var(--tblr-btn-border-width) * 2);
+  min-height: calc(var(--tblr-btn-line-height) * 1 + var(--tblr-btn-padding-y) * 2 + var(--tblr-btn-border-width) * 2);
+  white-space: nowrap;
+  box-shadow: var(--tblr-btn-box-shadow);
+  border-radius: var(--tblr-btn-border-radius);
+}
+.form-control {
+  --tblr-form-control-mobile-font-size: 1rem;
+}
+.list-group {
+  --tblr-list-group-header-padding-y: 0.5rem;
+  --tblr-list-group-item-gap: 1rem;
+  --tblr-list-group-nested-indent: 2.25rem;
+  margin-inline-start: 0;
+  margin-inline-end: 0;
+}
+.nav {
+  --tblr-nav-link-hover-bg: var(--tblr-hover-bg);
+  --tblr-nav-link-active-color: var(--tblr-body-color);
+  --tblr-nav-vertical-nested-margin-start: 1.25rem;
+  --tblr-nav-vertical-nested-padding-start: 0.5rem;
+  --tblr-nav-link-toggle-padding-x: 0.25rem;
+  --tblr-nav-link-icon-margin-end: 0.5rem;
+  font-size: var(--tblr-body-font-size);
+}
+.nav-link {
+  display: flex;
+  align-items: center;
+}
+.progress {
+  position: relative;
+  width: 100%;
+  line-height: 0.5rem;
+  appearance: none;
+}
+.progress-bar {
+  height: 100%;
+}
+}
+

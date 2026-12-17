@@ -1,0 +1,107 @@
+export type Task = {
+  id: string;
+  repo: string;
+  base: string;
+  title: string;
+  status: string;
+  budget: number;
+  tokens: number | null;
+  warned: boolean;
+  draft: string;
+};
+export type Message = { id: number; role: string; body: string };
+export type Approval = {
+  key: string;
+  command: string;
+  cwd: string;
+  reason: string;
+};
+export type Snapshot = {
+  tasks: Task[];
+  projects: string[];
+  selected: string | null;
+  concurrency: number;
+  quotas: Quota[];
+  resets: number | null;
+  provider: string | null;
+  error: string | null;
+  approvals: Record<string, Approval[]>;
+};
+export function usage(t: Pick<Task, "budget" | "tokens" | "warned">) {
+  const used = t.tokens;
+  const percent =
+    t.budget && used !== null ? Math.floor((100 * used) / t.budget) : null;
+  return {
+    percent,
+    atCap: percent !== null && percent >= 100,
+    warn: percent !== null && percent >= 90 && percent < 100 && !t.warned,
+    remaining: used === null || !t.budget ? null : Math.max(0, t.budget - used),
+  };
+}
+export const active = (t: Task) =>
+  ["Starting", "Running", "Approval", "Queued"].includes(t.status);
+export const needs = (t: Task) =>
+  ["Approval", "Check workspace", "Failed", "Interrupted"].includes(t.status);
+export const folder = (path: string) => path.split("/").at(-1);
+
+// Preserve the chronological boundary around every permission, error and reply.
+export function timeline(messages: Message[]) {
+  const rows: { id: number; role: string; body: string; events: string[] }[] =
+    [];
+  for (const message of messages) {
+    const previous = rows.at(-1);
+    if (message.role === "activity" && previous?.role === "activity")
+      previous.events.push(message.body);
+    else
+      rows.push({
+        ...message,
+        events: message.role === "activity" ? [message.body] : [],
+      });
+  }
+  return rows;
+}
+
+export type Preview = {
+  key: string;
+  tip: string;
+  target: string;
+  blocked: string | null;
+  patch: string;
+  reviewed: boolean;
+  result: string;
+};
+export type Quota = {
+  id: number;
+  name: string;
+  kind: string;
+  minutes: number | null;
+  used: number;
+  reset: number;
+  dismissed: boolean;
+};
+export function quotaWindow(q: Quota) {
+  const n = q.minutes;
+  return !n
+    ? q.kind
+    : n % 1440 === 0
+      ? n / 1440 + "d"
+      : n % 60 === 0
+        ? n / 60 + "h"
+        : n + "m";
+}
+export function allowanceWarning(quotas: Quota[], now: number) {
+  return quotas.find(
+    (q) => q.reset * 1000 > now && q.used >= 90 && !q.dismissed,
+  );
+}
+
+export function resetIn(reset: number, now: number) {
+  const mins = Math.max(0, Math.ceil((reset * 1000 - now) / 60000));
+  if (mins < 60) return mins + "m";
+  if (mins < 1440)
+    return (
+      Math.floor(mins / 60) + "h" + (mins % 60 ? " " + (mins % 60) + "m" : "")
+    );
+  const hours = Math.floor((mins % 1440) / 60);
+  return Math.floor(mins / 1440) + "d" + (hours ? " " + hours + "h" : "");
+}

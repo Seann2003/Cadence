@@ -1,0 +1,720 @@
+use crate::{
+    store::{redact, Db},
+    Result,
+};
+use rusqlite::params;
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Mutex,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{ChildStdin, ChildStdout, Command},
+    sync::mpsc,
+    time::timeout,
+};
+use uuid::Uuid;
+
+// Cleared with qa/privacy.py on macOS arm64. Changes require a fresh control.
+const SHA: &str = "6d04966587a2a8e4673cb93d1e2ea42c750b272b30abfa03c69e70a32012dd53";
+pub const VERSION: &str = "0.177.4";
+pub fn verified(path: &Path) -> bool {
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher).is_ok() && format!("{:x}", hasher.finalize()) == SHA
+}
+pub fn discover() -> Result<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(home) = std::env::var_os("HOME") {
+        let nvm = PathBuf::from(home).join(".nvm/versions/node");
+        for entry in fs::read_dir(nvm).into_iter().flatten().flatten() {
+            candidates.push(entry.path().join("bin/codex"))
+        }
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        candidates.extend(
+            std::env::split_paths(&paths)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join("codex")),
+        )
+    }
+    candidates.extend([
+        "/opt/homebrew/bin/codex".into(),
+        "/usr/local/bin/codex".into(),
+    ]);
+    let mut found = false;
+    for candidate in candidates {
+        if let Ok(path) = candidate.canonicalize() {
+            found = true;
+            if verified(&path) {
+                return Ok(path);
+            }
+            if let Some(root) = path.parent().and_then(Path::parent) {
+                let native = root.join(
+                    "node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex",
+                );
+                if verified(&native) {
+                    return Ok(native);
+                }
+            }
+        }
+    }
+    Err(if found {
+        "Codex is installed but this executable has not passed Cadence’s privacy check."
+    } else {
+        "Codex was not found. Install Codex to run tasks."
+    }
+    .into())
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Approval {
+    pub key: String,
+    pub command: String,
+    pub reason: String,
+    pub cwd: String,
+}
+pub enum Input {
+    Stop,
+    Reply(String, bool),
+}
+pub struct Live {
+    pub tx: mpsc::UnboundedSender<Input>,
+    pub requests: Vec<Approval>,
+}
+impl Live {
+    pub fn answer(&mut self, key: &str, allow: bool) -> Result<()> {
+        let i = self
+            .requests
+            .iter()
+            .position(|r| r.key == key)
+            .ok_or("This request is no longer active.")?;
+        self.requests.remove(i);
+        self.tx
+            .send(Input::Reply(key.to_owned(), allow))
+            .map_err(|_| "Session closed.".into())
+    }
+}
+pub struct Session<'a> {
+    pub db: &'a Mutex<Db>,
+    pub live: &'a Mutex<HashMap<String, Live>>,
+    pub review: bool,
+    pub id: &'a str,
+    pub notify: &'a (dyn Fn() + Sync),
+}
+fn error(e: impl ToString) -> String {
+    e.to_string()
+}
+async fn write(pipe: &mut ChildStdin, msg: Value) -> Result<()> {
+    let mut bytes = serde_json::to_vec(&msg).map_err(error)?;
+    bytes.push(b'\n');
+    timeout(Duration::from_secs(10), pipe.write_all(&bytes))
+        .await
+        .map_err(|_| "Codex input timed out.")?
+        .map_err(error)
+}
+const LIMIT: u64 = 8 * 1024 * 1024;
+// The caller retains partial bytes if a reply wins the select during a read.
+async fn frame(reader: &mut BufReader<ChildStdout>, bytes: &mut Vec<u8>) -> Result<Value> {
+    let size = reader
+        .take(LIMIT + 1 - bytes.len() as u64)
+        .read_until(b'\n', bytes)
+        .await
+        .map_err(error)?;
+    if size == 0 {
+        return Err(
+            "Codex closed the session before completion. Check your Codex login and configuration."
+                .into(),
+        );
+    }
+    if bytes.len() as u64 > LIMIT || bytes.last() != Some(&b'\n') {
+        return Err("Incomplete or oversized Codex message.".into());
+    }
+    serde_json::from_slice(bytes).map_err(|_| "Malformed Codex response.".into())
+}
+fn private(c: &Value) -> bool {
+    c["analytics"]["enabled"] == false
+        && ["exporter", "trace_exporter", "metrics_exporter"]
+            .iter()
+            .all(|key| c["otel"][key] == "none")
+}
+fn supervised(v: &Value, path: &Path, review: bool) -> bool {
+    if review {
+        return v["approvalPolicy"] == "never"
+            && v["sandbox"]["type"] == "readOnly"
+            && v["sandbox"]["networkAccess"] == false
+            && v["cwd"].as_str() == path.to_str()
+            && v["modelProvider"] == "openai";
+    }
+    v["approvalPolicy"] == "on-request"
+        && v["approvalsReviewer"] == "user"
+        && v["sandbox"]["type"] == "workspaceWrite"
+        && v["sandbox"]["networkAccess"] == false
+        && v["sandbox"]["writableRoots"] == json!([])
+        && v["cwd"].as_str() == path.to_str()
+        && v["modelProvider"] == "openai"
+}
+fn request(v: &Value) -> Option<Approval> {
+    let p = &v["params"];
+    if v["method"] != "item/commandExecution/requestApproval"
+        || !matches!(p["kind"].as_str(), None | Some("command"))
+    {
+        return None;
+    }
+    let command = p["command"].as_str()?;
+    if command.is_empty()
+        || command.len() > 8192
+        || redact(command) != command
+        || command
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return None;
+    }
+    Some(Approval {
+        key: Uuid::new_v4().to_string(),
+        command: command.into(),
+        reason: redact(
+            p["reason"]
+                .as_str()
+                .unwrap_or("Additional shell access requested."),
+        ),
+        cwd: p["cwd"].as_str()?.to_owned(),
+    })
+}
+fn spawn(binary: &Path, path: &Path) -> Result<tokio::process::Child> {
+    Command::new(binary)
+        .args([
+            "app-server",
+            "-c",
+            "analytics.enabled=false",
+            "-c",
+            "otel.exporter=\"none\"",
+            "-c",
+            "otel.trace_exporter=\"none\"",
+            "-c",
+            "otel.metrics_exporter=\"none\"",
+        ])
+        .current_dir(path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(error)
+}
+// Startup and account reads never authorize tools or start a model turn.
+async fn reply(reader: &mut BufReader<ChildStdout>, id: i32) -> Result<Value> {
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        let msg = frame(reader, &mut bytes).await?;
+        if msg.get("id").is_none() {
+            continue;
+        }
+        if msg.get("method").is_some() || msg["id"] != id {
+            return Err("Unexpected request during Codex startup.".into());
+        }
+        if msg.get("error").is_some() {
+            return Err(
+                "Codex could not complete the request. Check your sign-in and connection.".into(),
+            );
+        }
+        return Ok(msg["result"].clone());
+    }
+}
+async fn handshake(
+    path: &Path,
+    pipe: &mut ChildStdin,
+    reader: &mut BufReader<ChildStdout>,
+) -> Result<String> {
+    write(pipe,json!({"method":"initialize","id":1,"params":{"clientInfo":{"name":"cadence","version":env!("CARGO_PKG_VERSION")}}})).await?;
+    let version = reply(reader, 1).await?;
+    if !version["userAgent"]
+        .as_str()
+        .is_some_and(|s| s.starts_with(&format!("cadence/{VERSION} ")))
+    {
+        return Err("Unexpected Codex version.".into());
+    }
+    write(pipe, json!({"method":"initialized","params":{}})).await?;
+    write(
+        pipe,
+        json!({"method":"config/read","id":2,"params":{"cwd":path}}),
+    )
+    .await?;
+    if !private(&reply(reader, 2).await?["config"]) {
+        return Err("Analytics or exporter opt-outs could not be confirmed.".into());
+    }
+    write(
+        pipe,
+        json!({"method":"account/read","id":5,"params":{"refreshToken":false}}),
+    )
+    .await?;
+    let res = reply(reader, 5).await?;
+    let Some(user) = res["userId"].as_str().filter(|s| !s.is_empty()) else {
+        return Ok(String::new());
+    };
+    let identity = json!([
+        user,
+        res["account"]["workspaceName"],
+        res["account"]["planType"]
+    ]);
+    Ok(format!("{:x}", Sha256::digest(identity.to_string())))
+}
+
+pub async fn refresh_limits(binary: &Path, db: &Mutex<Db>) -> Result<()> {
+    let tmp = tempfile::tempdir().map_err(error)?;
+    let path = tmp.path().canonicalize().map_err(error)?;
+    let mut child = spawn(binary, &path)?;
+    let mut pipe = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let result=timeout(Duration::from_secs(20),async {
+        let owner=handshake(&path,&mut pipe,&mut reader).await?;
+        db.lock().unwrap().account(&owner).map_err(error)?;
+        if owner.is_empty(){return Err("Sign in to Codex with a supported account to see usage.".to_string())}
+        write(&mut pipe,json!({"method":"account/rateLimits/read","id":6,"params":{"excludeResetCreditDetails":true}})).await?;
+        let data=reply(&mut reader,6).await?;
+        let db=db.lock().unwrap();
+        let tx=db.0.unchecked_transaction().map_err(error)?;
+        if let Some(buckets)=data["rateLimitsByLimitId"].as_object().filter(|b|!b.is_empty()){
+            for (name,bucket) in buckets{
+                if !bucket.is_object(){continue}
+                let mut bucket=bucket.clone();
+                bucket["limitId"]=json!(name);
+                db.observe_quota(&owner,&bucket).map_err(error)?;
+            }
+        }else{
+            db.observe_quota(&owner,&data["rateLimits"]).map_err(error)?;
+        }
+        let resets=data["rateLimitResetCredits"]["availableCount"].as_u64();
+        db.0.execute("UPDATE current_account SET resets=? WHERE owner=?",params![resets,owner]).map_err(error)?;
+        tx.commit().map_err(error)?;
+        Ok(())
+    }).await;
+    drop(pipe);
+    drop(reader);
+    if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
+        let _ = child.kill().await;
+    }
+    result.map_err(|_| "Usage request timed out.")?
+}
+
+impl Session<'_> {
+    fn db<T>(&self, f: impl FnOnce(&Db) -> rusqlite::Result<T>) -> Result<T> {
+        f(&self.db.lock().unwrap()).map_err(error)
+    }
+    fn state(&self, state: &str) -> Result<()> {
+        self.db(|db| db.status(self.id, state))?;
+        (self.notify)();
+        Ok(())
+    }
+    pub fn message(&self, role: &str, s: &str) -> Result<()> {
+        self.db(|db| db.msg(self.id, role, s))?;
+        (self.notify)();
+        Ok(())
+    }
+    pub async fn run(
+        &self,
+        binary: &Path,
+        path: &Path,
+        goal: &str,
+        rx: mpsc::UnboundedReceiver<Input>,
+    ) -> Result<&'static str> {
+        let mut child = spawn(binary, path)?;
+        let pid = child.id().ok_or("No process identity")?;
+        let pipe = child.stdin.take().unwrap();
+        let reader = BufReader::new(child.stdout.take().unwrap());
+        let result = self.protocol(pid, path, goal, rx, pipe, reader).await;
+        // Only signal the process group while we still hold its unreaped leader.
+        if !matches!(result, Ok("Finished")) {
+            unsafe {
+                libc::kill(-(pid as i32), libc::SIGTERM);
+            }
+        }
+        if timeout(Duration::from_secs(3), child.wait()).await.is_err() {
+            unsafe {
+                libc::kill(-(pid as i32), libc::SIGKILL);
+            }
+            child.wait().await.map_err(error)?;
+        }
+        result
+    }
+
+    async fn protocol(
+        &self,
+        pid: u32,
+        path: &Path,
+        goal: &str,
+        mut rx: mpsc::UnboundedReceiver<Input>,
+        mut pipe: ChildStdin,
+        mut reader: BufReader<ChildStdout>,
+    ) -> Result<&'static str> {
+        let mut bytes = Vec::new();
+
+        self.db(|d| {
+            d.0.execute("UPDATE tasks SET pid=? WHERE id=?", params![pid, self.id])
+        })?;
+        let previous = if self.review {
+            None
+        } else {
+            self.db(|d| d.task(self.id))?.thread
+        };
+        let mut reviewer_tokens = 0;
+        let mut answered = false;
+
+        let mut thread = None::<String>;
+        let mut turn = None::<String>;
+        let mut pending = HashMap::<String, Value>::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut owner = tokio::select! {
+            _=rx.recv()=>return Ok("Stopped"),
+            res=timeout(Duration::from_secs(60),handshake(path,&mut pipe,&mut reader))=>res.map_err(|_|"Codex startup timed out.")??,
+        };
+        self.db(|d| d.account(&owner))?;
+        let mut opts = json!({"cwd":path,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"workspace-write","modelProvider":"openai"});
+        if self.review {
+            opts["approvalPolicy"] = json!("never");
+            opts["sandbox"] = json!("read-only");
+            opts["ephemeral"] = json!(true);
+        }
+        let method = if let Some(prev) = &previous {
+            opts["threadId"] = json!(prev);
+            "thread/resume"
+        } else {
+            "thread/start"
+        };
+        write(&mut pipe, json!({"method":method,"id":3,"params":opts})).await?;
+        let mut expected = 3;
+        loop {
+            let value = tokio::select! {
+            biased;
+            input=rx.recv()=>match input{
+            Some(Input::Reply(key,allow))=>{
+            let Some(id)=pending.remove(&key) else{continue};
+            write(&mut pipe,json!({"id":id,"result":{"decision":if allow{"accept"}else{"decline"}}})).await?;
+            self.message("system",if allow{"Command allowed once."}else{"Command denied."})?;
+            if pending.is_empty(){self.state("Running")?}
+            continue
+            }
+            _=>return Ok("Stopped")
+            },
+            msg=frame(&mut reader,&mut bytes)=>msg?,
+            _=tokio::time::sleep(Duration::from_secs(60)),if expected>0=>return Err("Codex did not finish starting.".into()),
+            };
+            bytes.clear();
+            let p = &value["params"];
+            if value.get("method").is_none() {
+                if expected == 0 || value["id"] != expected {
+                    return Err("Unexpected response from Codex.".into());
+                }
+                if let Some(err) = value.get("error") {
+                    return Err(redact(
+                        err["message"]
+                            .as_str()
+                            .unwrap_or("Codex rejected this request."),
+                    ));
+                }
+                let res = &value["result"];
+                match expected {
+                    3 => {
+                        if !supervised(res, path, self.review) {
+                            return Err("Codex could not enforce the requested workspace and supervised permissions.".into());
+                        }
+                        let id = res["thread"]["id"].as_str().ok_or("Missing thread ID")?;
+                        if previous.as_ref().is_some_and(|s| s != id) {
+                            return Err("Mismatched Codex session.".into());
+                        }
+                        if !self.review {
+                            self.db(|d| {
+                                d.0.execute(
+                                    "UPDATE tasks SET thread=? WHERE id=?",
+                                    params![id, self.id],
+                                )
+                            })?;
+                        }
+                        thread = Some(id.to_owned());
+                        write(&mut pipe,json!({"method":"turn/start","id":4,"params":{"threadId":id,"input":[{"type":"text","text":goal,"text_elements":[]}]}})).await?;
+                    }
+                    4 => {
+                        turn = Some(
+                            res["turn"]["id"]
+                                .as_str()
+                                .ok_or("Missing turn ID")?
+                                .to_owned(),
+                        );
+                        self.state("Running")?;
+                    }
+                    _ => unreachable!(),
+                }
+                expected = if expected == 4 { 0 } else { expected + 1 };
+                continue;
+            }
+            let method = value["method"].as_str().unwrap_or("");
+            let ours = thread.is_some() && p["threadId"].as_str() == thread.as_deref();
+            if value.get("id").is_some() {
+                if !self.review && ours && turn.is_some() && p["turnId"].as_str() == turn.as_deref()
+                {
+                    if let Some(req) = request(&value) {
+                        if pending.values().any(|id| id == &value["id"]) {
+                            return Err("Duplicate approval id".into());
+                        }
+                        pending.insert(req.key.clone(), value["id"].clone());
+                        self.live
+                            .lock()
+                            .unwrap()
+                            .get_mut(self.id)
+                            .ok_or("Task closed")?
+                            .requests
+                            .push(req);
+                        self.state("Approval")?;
+                        continue;
+                    }
+                }
+                let id = &value["id"];
+                let reply = match method {
+                    "item/fileChange/requestApproval" | "item/commandExecution/requestApproval" => {
+                        json!({"id":id,"result":{"decision":"decline"}})
+                    }
+                    "item/permissions/requestApproval" => {
+                        json!({"id":id,"result":{"permissions":{},"scope":"turn"}})
+                    }
+                    _ => json!({"id":id,"error":{"code":-32601,"message":"Unsupported request"}}),
+                };
+                write(&mut pipe, reply).await?;
+                self.message(
+                    "system",
+                    "Declined a request that Cadence cannot safely present.",
+                )?;
+                continue;
+            }
+            if method == "account/rateLimits/updated" && !owner.is_empty() {
+                self.db(|d| d.observe_quota(&owner, &p["rateLimits"]))?;
+                (self.notify)();
+                continue;
+            }
+            if method == "account/updated"
+                && p["reason"] != "workspaceRoutingReady"
+                && !owner.is_empty()
+            {
+                owner.clear();
+                self.db(|d| d.account(""))?;
+                (self.notify)();
+            }
+            if !ours {
+                continue;
+            }
+            if method == "serverRequest/resolved" {
+                pending.retain(|_, id| id != &p["requestId"]);
+                self.live
+                    .lock()
+                    .unwrap()
+                    .get_mut(self.id)
+                    .unwrap()
+                    .requests
+                    .retain(|r| pending.contains_key(&r.key));
+                if pending.is_empty() {
+                    self.state("Running")?
+                }
+                continue;
+            }
+            if turn.is_none()
+                || p["turnId"].as_str().or_else(|| p["turn"]["id"].as_str()) != turn.as_deref()
+            {
+                continue;
+            }
+            match method {
+                "item/completed" => {
+                    let item = &p["item"];
+                    if !seen.insert(item["id"].as_str().ok_or("Missing item id")?.to_owned()) {
+                        continue;
+                    }
+                    match item["type"].as_str() {
+                        Some("agentMessage") => {
+                            let body = item["text"].as_str().ok_or("Empty response")?;
+                            answered |= !body.trim().is_empty() && item["phase"] != "commentary";
+                            self.message(if self.review { "reviewer" } else { "assistant" }, body)?
+                        }
+                        Some("commandExecution") => {
+                            // Never persist raw shell arguments, environment variables or command output.
+                            let status = item["status"].as_str().unwrap_or("finished");
+                            let exit = item["exitCode"]
+                                .as_i64()
+                                .map(|n| format!(" · exit {n}"))
+                                .unwrap_or_default();
+                            let duration = item["durationMs"]
+                                .as_u64()
+                                .map(|n| format!(" · {n} ms"))
+                                .unwrap_or_default();
+                            self.message(
+                                "activity",
+                                &format!("Command · {status}{exit}{duration}"),
+                            )?
+                        }
+                        Some("fileChange") => {
+                            let names = item["changes"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|change| {
+                                    Path::new(change["path"].as_str()?).file_name()?.to_str()
+                                })
+                                .take(8)
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let status = item["status"].as_str().unwrap_or("finished");
+                            self.message("activity", &format!("File update · {status}  {names}"))?
+                        }
+                        _ => {}
+                    }
+                }
+                "thread/tokenUsage/updated" => {
+                    let n = p["tokenUsage"]["total"]["totalTokens"]
+                        .as_i64()
+                        .filter(|n| *n >= 0)
+                        .ok_or("Invalid usage")?;
+                    self.db(|d| {
+                        if self.review {
+                            let delta=(n-reviewer_tokens).max(0);
+                            reviewer_tokens=reviewer_tokens.max(n);
+                            d.0.execute("UPDATE tasks SET tokens=coalesce(tokens,0)+? WHERE id=?",params![delta,self.id])
+                        }else{
+                            d.0.execute("UPDATE tasks SET tokens=coalesce(tokens,0)+max(0,?1-builder_tokens),builder_tokens=max(builder_tokens,?1) WHERE id=?2",params![n,self.id])
+                        }
+                    })?;
+                    (self.notify)()
+                }
+                "turn/completed" => {
+                    return match p["turn"]["status"].as_str() {
+                        Some("completed") if self.review && !answered => {
+                            Err("Review inconclusive. No final answer received.".into())
+                        }
+                        Some("completed") => Ok("Finished"),
+                        Some("interrupted") => Ok("Interrupted"),
+                        _ => Err(redact(
+                            p["turn"]["error"]["message"]
+                                .as_str()
+                                .unwrap_or("The turn failed."),
+                        )),
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn approvals_route_once_and_partial_frames_survive() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        let db = Mutex::new(Db::open(&path.join("test.sqlite")).unwrap());
+        db.lock()
+            .unwrap()
+            .0
+            .execute("INSERT INTO projects VALUES('repo')", [])
+            .unwrap();
+        let live = Mutex::new(HashMap::new());
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qa/codex_fixture.py");
+        let test = |id: &'static str| {
+            let (tx, rx) = mpsc::unbounded_channel();
+            live.lock().unwrap().insert(
+                id.into(),
+                Live {
+                    tx,
+                    requests: vec![],
+                },
+            );
+            db.lock()
+                .unwrap()
+                .prepare(id, "repo", "abc", id, 100)
+                .unwrap();
+            let s = Session {
+                db: &db,
+                live: &live,
+                id,
+                notify: &|| {},
+                review: false,
+            };
+            let binary = &fixture;
+            let cwd = &path;
+            async move { s.run(binary, cwd, id, rx).await }
+        };
+        let answer = async {
+            loop {
+                if live
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .filter(|s| !s.requests.is_empty())
+                    .count()
+                    == 2
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let mut tasks = live.lock().unwrap();
+            let key = tasks["accept"].requests[0].key.clone();
+            assert!(tasks
+                .get_mut("decline")
+                .unwrap()
+                .answer(&key, true)
+                .is_err());
+            for (id, child) in tasks.iter_mut() {
+                let key = child.requests[0].key.clone();
+                child.answer(&key, *id == "accept").unwrap();
+                assert!(child.answer(&key, true).is_err());
+            }
+        };
+        let (a, b, _) = timeout(Duration::from_secs(8), async {
+            tokio::join!(test("accept"), test("decline"), answer)
+        })
+        .await
+        .unwrap();
+        assert_eq!(a.unwrap(), "Finished");
+        assert_eq!(b.unwrap(), "Finished");
+        for id in ["accept", "decline"] {
+            let d = db.lock().unwrap();
+            assert_eq!(d.task(id).unwrap().tokens, Some(15));
+            assert_eq!(d.messages(id, None).unwrap()[0].body, id);
+        }
+        assert!(test("malformed").await.is_err());
+        refresh_limits(&fixture, &db).await.unwrap();
+        assert_eq!(db.lock().unwrap().resets().unwrap(), Some(2));
+        let (tx, rx) = mpsc::unbounded_channel();
+        live.lock().unwrap().get_mut("accept").unwrap().tx = tx;
+        let session = Session {
+            db: &db,
+            live: &live,
+            id: "accept",
+            review: true,
+            notify: &|| {},
+        };
+        let outcome = timeout(
+            Duration::from_secs(5),
+            session.run(&fixture, &path, "decline", rx),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.unwrap(), "Finished");
+        let d = db.lock().unwrap();
+        let t = d.task("accept").unwrap();
+        assert_eq!(t.thread.as_deref(), Some("thread"));
+        assert_eq!(t.tokens, Some(30));
+        assert_eq!(d.messages("accept", None).unwrap()[0].role, "reviewer");
+        assert_eq!(d.quotas().unwrap().len(), 2);
+    }
+}

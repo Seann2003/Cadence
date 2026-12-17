@@ -1,0 +1,28 @@
+{
+  "name": "cadence-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --strictPort --port 1420",
+    "build": "tsc --noEmit && vite build",
+    "tauri": "tauri",
+    "desktop": "tauri dev",
+    "package": "tauri build --bundles app",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs && cd src-tauri && cargo test --release"
+  },
+  "dependencies": {
+    "@tabler/icons-react": "^3.59.0",
+    "@tauri-apps/api": "2.12.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
+}
