@@ -21,14 +21,7 @@ pub struct Discovery {
 
 fn workspace_root(state: &Desktop, root: &str) -> Result<()> {
     let path = Path::new(root);
-    let stamp = state.db.lock().unwrap().local_stamp(root).map_err(err)?;
-    if let Some(stamp) = stamp {
-        if projects::local_stamp(root)?.as_deref() != Some(&stamp) {
-            return Err("Workspace changed. Reopen the project.".into());
-        }
-    } else {
-        git_panel::project(state, root)?;
-    }
+    git_panel::project(state, root)?;
     if path.starts_with(state.trees.parent().unwrap()) || state.trees.starts_with(path) {
         return Err("Choose a workspace outside Cadence data.".into());
     }
@@ -59,10 +52,7 @@ fn repository(root: &Path, path: &Path) -> Result<Option<String>> {
     {
         return Err("Choose a repository in this workspace.".into());
     }
-    let marker = path.join(".git").symlink_metadata().map_err(err)?;
-    if marker.is_symlink() || !(marker.is_dir() || marker.is_file()) {
-        return Err("Invalid Git metadata.".into());
-    }
+    let marker = projects::git_marker(path)?.ok_or("Missing Git metadata.")?;
     // Initialized submodules have a .git pointer to the parent's modules directory.
     if !relative.as_os_str().is_empty() && marker.is_file() {
         let common = workspace::git(
@@ -246,18 +236,30 @@ mod tests {
         repo
     }
     #[test]
-    fn parent_scope_deduplicates_and_never_follows_links() {
+    fn plain_parent_cannot_open_inbox_or_use_nested_origin() {
         let tmp = tempfile::tempdir().unwrap();
         let state = Desktop::open(tmp.path().join("app")).unwrap();
         let root = projects::create(tmp.path(), "workspace", "new", "").unwrap();
         let parent = Path::new(&root);
         let a = checkout(parent, "apps/client", "git@github.com:team/client.git");
+        assert!(discover(&state, &root).is_err());
+        crate::register(&state, &root).unwrap();
+        assert!(discover(&state, &root).is_err());
+        assert!(checked_origin(&state, &root, &a).is_err());
+    }
+
+    #[test]
+    fn git_workspace_deduplicates_and_never_follows_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = Desktop::open(tmp.path().join("app")).unwrap();
+        let outside = checkout(tmp.path(), "other", "https://github.com/team/outside.git");
+        let root = projects::test_repository(tmp.path());
+        let parent = Path::new(&root);
+        let a = checkout(parent, "apps/client", "git@github.com:team/client.git");
         checkout(parent, "copies/client", "https://github.com/Team/Client");
         checkout(parent, "service", "https://github.com/team/service.git");
         checkout(parent, "node_modules", "https://github.com/team/dep.git");
-        let outside = checkout(tmp.path(), "other", "https://github.com/team/outside.git");
         symlink(&outside, parent.join("escape")).unwrap();
-        assert!(discover(&state, &root).is_err());
         crate::register(&state, &root).unwrap();
         let found = discover(&state, &root).unwrap();
         assert_eq!(found.repos.len(), 2);

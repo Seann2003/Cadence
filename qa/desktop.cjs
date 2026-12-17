@@ -24,7 +24,7 @@ const { chromium } = require("playwright"),
         quotas: [],
         tasks: [],
         projects: [],
-        local_projects: [],
+        git_projects: [],
         approvals: {},
         provider: "0.177.4",
         claude: "2.1.346",
@@ -67,6 +67,7 @@ const { chromium } = require("playwright"),
                 1,
               );
               state.projects.unshift(row.repo);
+              state.git_projects.push(row.repo);
               state.tasks.unshift({
                 ...t,
                 repo: row.repo,
@@ -135,6 +136,15 @@ const { chromium } = require("playwright"),
                       "persistent",
                     ],
                   }));
+            case "summarize_task":
+              window.summarized = body.id;
+              return "- Added **retries** to the client";
+            case "rename_task":
+              t.title = body.title;
+              return;
+            case "set_limit":
+              t.budget = body.budget;
+              return;
             case "choose_model":
               window.choice = body.choice;
               Object.assign(t, body.choice);
@@ -159,17 +169,23 @@ const { chromium } = require("playwright"),
               t.status = "Interrupted";
               t.detached_run = null;
               return;
-            case "snapshot":
+            case "snapshot": {
               window.detach = () => {
                 t.status = "Detached";
                 t.detached_run = "stale-run";
                 window.onChange({ event: "changed" });
               };
               if (window.long) state.tasks[0].last_message_id = 161;
-              return structuredClone(state);
+              const snapshot = structuredClone(state);
+              if (window.checkoutMissing) {
+                snapshot.git_projects = [];
+                for (const task of snapshot.tasks) task.branch = null;
+              }
+              return snapshot;
+            }
             case "add_project": {
               let path = "/tmp/" + (body.name || "Atlas");
-              if (body.source === "new") state.local_projects.push(path);
+              if (body.source !== "new") state.git_projects.push(path);
               state.projects.unshift(path);
               return { path };
             }
@@ -213,7 +229,9 @@ const { chromium } = require("playwright"),
                 result: "tree",
               };
             case "search_messages":
-              return [t.id];
+              return state.tasks
+                .filter((task) => task.status === "Finished")
+                .map((task) => task.id);
             case "apply_changes":
               window.applied = body;
               return;
@@ -242,6 +260,7 @@ const { chromium } = require("playwright"),
             case "github_task":
               window.handoff = body;
               state.projects.push(body.task.repo);
+              state.git_projects.push(body.task.repo);
               state.tasks.unshift({
                 ...t,
                 ...body.task,
@@ -428,13 +447,13 @@ const { chromium } = require("playwright"),
               body = body.task;
               state.tasks.unshift({
                 ...body,
-                local: state.local_projects.includes(body.repo),
+                local: !state.git_projects.includes(body.repo),
                 status: "Ready",
-                setup_pending: !state.local_projects.includes(body.repo),
+                setup_pending: state.git_projects.includes(body.repo),
                 mode_override: body.mode,
                 mode:
                   body.mode ?? state.policies[body.repo]?.mode ?? "supervised",
-                branch: state.local_projects.includes(body.repo)
+                branch: !state.git_projects.includes(body.repo)
                   ? null
                   : "cadence/" + body.id,
                 base: "b63094fd",
@@ -584,6 +603,7 @@ const { chromium } = require("playwright"),
               state.previews = { [t.id]: "Streaming answer" };
               window.allowedAgents = body.allowAgents;
               window.agentLimits = body.agentLimits;
+              if (t.title === "New chat") t.title = body.prompt.split("\n")[0];
               t.agent_count = 3;
               t.agent_revision = 1;
               window.finishChild = () => {
@@ -680,7 +700,11 @@ const { chromium } = require("playwright"),
               state.quotas[0].dismissed = true;
               return;
             case "inspect":
-              return "+ change\n- old";
+              window.inspected = body;
+              return "";
+            case "erase":
+              window.erased = body.id;
+              return;
           }
         },
       };
@@ -712,11 +736,21 @@ const { chromium } = require("playwright"),
     await shot("sources");
     await p.getByRole("option", { name: /Local folder/ }).click();
 
-    await p.locator("input[name=title]").fill("Retry failed requests");
-    await p.locator("input[type=number]").fill("20000");
-    await shot("form");
-    await click("Create task");
+    // Adding a project opens a chat straight away, without a form.
     await p.waitForSelector("textarea");
+    await p.locator("aside").getByText("New chat", { exact: true }).waitFor();
+    await p.getByTitle("Rename chat").click();
+    await p.getByLabel("Chat name").fill("Retry failed requests");
+    await click("Save name");
+    await p.locator("aside").getByText("Retry failed requests").waitFor();
+    assert.equal(await p.getByTitle("Task actions").count(), 0);
+    const usage = p.getByRole("button", { name: "Usage overview" });
+    const card = p.locator("#usage-card");
+    await usage.focus();
+    await card.getByRole("button", { name: /Task tokens/ }).click();
+    await p.getByLabel(/Task token limit/).fill("20000");
+    await click("Save limit");
+    await p.keyboard.press("Escape");
     await shot("task");
     await click("Reference a task file");
     await p.waitForFunction(() =>
@@ -926,6 +960,9 @@ const { chromium } = require("playwright"),
     await p.waitForSelector(".request");
     await p.locator(".request").getByText("Ada").waitFor();
     await shot("approval");
+    await click("Summary");
+    await p.getByRole("dialog").getByText("retries").waitFor();
+    await p.keyboard.press("Escape");
     await click("Dismiss warning");
     await p.getByText("Low Codex allowance").waitFor();
     await p.keyboard.press("Escape");
@@ -1010,8 +1047,6 @@ const { chromium } = require("playwright"),
     await p.waitForSelector(".worklog");
     await p.waitForFunction(() => window.readTask);
     await shot("finish");
-    const usage = p.getByRole("button", { name: "Usage overview" });
-    const card = p.locator("#usage-card");
     await usage.hover();
     await card.waitFor();
     assert.equal(await p.evaluate(() => window.reads), undefined);
@@ -1092,9 +1127,9 @@ const { chromium } = require("playwright"),
     await p.getByTitle("Hide sidebar").click();
     assert.equal(await p.locator("aside:visible").count(), 0);
     await p.getByTitle("Show sidebar").click();
-    await p.getByTitle("Task actions").click();
-    await p.getByText("Open in Terminal").waitFor();
-    await p.keyboard.press("Escape");
+    await click("Open in Terminal");
+    await p.waitForFunction(() => window.inspected?.terminal === true);
+    assert.equal(await dialog.count(), 0);
     await p.setViewportSize({ width: 760, height: 560 });
     assert.ok(await p.evaluate(() => document.body.scrollWidth <= innerWidth));
 
@@ -1116,25 +1151,21 @@ const { chromium } = require("playwright"),
       "Example",
     );
     await click("Choose folder & clone");
-    await p.waitForSelector("select[name=project]");
-    assert.equal(
-      await p.locator("select[name=project]").inputValue(),
-      "/tmp/Example",
-    );
-    await p.keyboard.press("Escape");
+    await p.getByText("Ready in Example").waitFor();
+    await p.locator('.projectHeading[title="/tmp/Example"]').waitFor();
     await click("Switch project");
     await shot("switch");
     await dialog.getByRole("combobox").fill("atlas");
     await p.keyboard.press("Enter");
     await p.waitForSelector("textarea");
     await p.keyboard.press("Meta+1");
-    await p.getByText("Start your first task").waitFor();
+    await p.getByText("Ready in Example").waitFor();
     await p.keyboard.press("Meta+Alt+n");
     await p.getByText("Choose a project", { exact: true }).waitFor();
     await p.keyboard.press("Meta+2");
     await p.waitForSelector("textarea");
     await p.keyboard.press("Meta+k");
-    await p.getByPlaceholder(/Search titles/).fill("exponential");
+    await p.getByPlaceholder(/Search titles/).fill("retry failed");
     await p.getByRole("dialog").getByText("Retry failed requests").click();
     await p.waitForSelector("textarea");
     await click("Project settings");
@@ -1169,14 +1200,11 @@ const { chromium } = require("playwright"),
       () => window.review?.reviewer.provider === "claude",
     );
     await p.keyboard.press("Meta+n");
-    await p.locator("input[name=title]").fill("Claude test");
-    await p.locator("select[name=provider]").selectOption("claude");
-    assert.match(
-      await p.locator("select[name=mode] option").first().innerText(),
-      /Read-only/,
-    );
-    await click("Create task");
+    await p.getByText("Ready in Atlas").waitFor();
     await chooseModel.click();
+    await click("Claude models");
+    await p.getByRole("button", { name: "Sonnet", exact: true }).click();
+    await p.waitForFunction(() => window.choice?.provider === "claude");
     await p.getByRole("button", { name: "Sonnet", exact: true }).waitFor();
     assert.ok(
       await p
@@ -1231,10 +1259,23 @@ const { chromium } = require("playwright"),
     await p.getByRole("option", { name: /New project/ }).click();
     await p.getByLabel("Project name").fill("Notes");
     await click("Choose folder & create");
-    await p.getByText(/Tasks edit this folder directly/).waitFor();
-    await p.locator("input[name=title]").fill("Summarize notes");
-    await click("Create task");
     await p.getByText("Ready in Notes").waitFor();
+    const noGitControls = async () => {
+      assert.equal(await p.locator(".gitDock, button.changes").count(), 0);
+      assert.equal(
+        await p
+          .getByRole("button", {
+            name: /^(Pull requests|Issues|GitHub|Review changes)$/,
+          })
+          .count(),
+        0,
+      );
+      assert.equal(await p.locator(".tabler-icon-git-branch").count(), 0);
+    };
+    await noGitControls();
+    await p.getByTitle("Rename chat").click();
+    await p.getByLabel("Chat name").fill("Summarize notes");
+    await click("Save name");
     await click("Project guide");
     await dialog.getByLabel("Project notes").waitFor();
     assert.equal(await dialog.getByLabel("Local check command").count(), 0);
@@ -1250,6 +1291,11 @@ const { chromium } = require("playwright"),
     await click("Project settings");
     await p.getByRole("dialog").waitFor();
     assert.equal(await p.getByLabel("Worktree setup").count(), 0);
+    await p.keyboard.press("Escape");
+    await chooseModel.click();
+    await click("Codex models");
+    await click("GPT-6.3-Astra");
+    await p.getByLabel("Message Codex").waitFor();
     await p.keyboard.press("Escape");
     await p.getByLabel("Message Codex").fill("Summarize notes");
     await p.keyboard.press("Enter");
@@ -1277,7 +1323,12 @@ const { chromium } = require("playwright"),
     await p.getByLabel("Message Codex").fill("Notes draft");
     await rail.getByRole("button", { name: /^All / }).click();
     await rail.getByText("Retry failed requests").click();
+    await p.getByRole("button", { name: "Manage branches" }).waitFor();
+    await p
+      .getByRole("button", { name: "Pull requests", exact: true })
+      .waitFor();
     await rail.getByText("Summarize notes").click();
+    await noGitControls();
     assert.equal(
       await p.getByLabel("Message Codex").inputValue(),
       "Notes draft",
@@ -1317,7 +1368,7 @@ const { chromium } = require("playwright"),
     await click("Turn off discovery");
     assert.equal(await rail.getByText("Continue codex plan").count(), 0);
     assert.equal(await rail.getByText("Continue claude plan").count(), 1);
-    await p.getByTitle("Task actions").click();
+    await usage.focus();
     await click("Provider and privacy");
     await click("Recheck providers");
     await p.getByText(/Codex 0.177.5/).waitFor();
@@ -1326,7 +1377,11 @@ const { chromium } = require("playwright"),
       .first()
       .waitFor();
     assert.ok(await p.evaluate(() => window.providerCheck));
+    await click("Clear local conversation");
+    await dialog.getByText("Continue claude plan", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Clear local history" }).waitFor();
     await p.keyboard.press("Escape");
+    assert.equal(await p.evaluate(() => window.erased), undefined);
     assert.equal(await p.evaluate(() => window.scans), undefined);
     await click("Pull requests");
     await dialog.getByText("Improve keyboard navigation").waitFor();
@@ -1376,16 +1431,23 @@ const { chromium } = require("playwright"),
     await click("Pull requests");
     await dialog.getByText("Improve keyboard navigation").click();
     await action("New agent task");
-    await dialog.locator("select[name=provider]").selectOption("claude");
-    await action("Create task");
     await p.waitForFunction(
       () =>
         window.handoff?.number === 7 &&
         window.handoff.origin === "team/web" &&
         window.handoff.pull &&
-        window.handoff.task.provider === "claude" &&
         window.handoff.task.repo === window.handoff.root + "/web",
     );
+    await p.getByRole("button", { name: "Manage branches" }).waitFor();
+    await click("Issues");
+    await p.getByRole("dialog").waitFor();
+    await p.evaluate(() => {
+      window.checkoutMissing = true;
+      window.dispatchEvent(new Event("focus"));
+    });
+    await p.getByRole("dialog").waitFor({ state: "hidden" });
+    await p.getByText(/This chat’s workspace is unavailable/).waitFor();
+    await noGitControls();
     assert.deepEqual(errors, []);
     console.log("Frontend smoke test passed");
   } finally {

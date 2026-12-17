@@ -9,6 +9,28 @@ pub fn redact(s: &str) -> String {
     });
     SECRET.replace_all(s, "[redacted]").into_owned()
 }
+#[derive(Debug, PartialEq, Eq)]
+pub enum Enqueued {
+    Duplicate,
+    Queued,
+    NeedsTitle,
+}
+
+pub const NEW_CHAT: &str = "New chat";
+/// First line of a prompt, whitespace collapsed, up to 60 characters.
+pub fn chat_title(prompt: &str) -> String {
+    let line = prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.chars().count() <= 60 {
+        return if words.is_empty() {
+            NEW_CHAT.into()
+        } else {
+            words
+        };
+    }
+    let cut: String = words.chars().take(59).collect();
+    cut.trim_end().to_string() + "…"
+}
 #[derive(Serialize, Debug)]
 pub struct Task {
     pub id: String,
@@ -354,6 +376,23 @@ impl Db {
         })?;
         rows.collect()
     }
+    /// The conversation as text, newest last, cut to its last `max` characters.
+    pub fn transcript(&self, id: &str, max: usize) -> Sql<String> {
+        let mut statement = self.0.prepare(
+            "SELECT role,body FROM messages WHERE task=? AND role IN ('user','assistant','claude') ORDER BY id",
+        )?;
+        let rows = statement.query_map([id], |r| {
+            let role: String = r.get(0)?;
+            let body: String = r.get(1)?;
+            Ok(format!(
+                "{}: {body}\n\n",
+                if role == "user" { "User" } else { "Agent" }
+            ))
+        })?;
+        let text = rows.collect::<Sql<String>>()?;
+        let skip = text.chars().count().saturating_sub(max);
+        Ok(text.chars().skip(skip).collect())
+    }
     pub fn msg(&self, id: &str, role: &str, body: &str) -> Sql<()> {
         self.0.execute(
             "INSERT INTO messages(task,role,body) VALUES(?,?,?)",
@@ -375,7 +414,7 @@ impl Db {
     }
     #[cfg(test)]
     pub fn queue(&mut self, id: &str, action: &str, prompt: &str, review: bool) -> Result<bool> {
-        self.enqueue(id, action, prompt, review, None, None)
+        Ok(self.enqueue(id, action, prompt, review, None, None)? != Enqueued::Duplicate)
     }
     pub fn enqueue(
         &mut self,
@@ -385,7 +424,7 @@ impl Db {
         review: bool,
         receiver: Option<&str>,
         operation: Option<&crate::workflow::Operation>,
-    ) -> Result<bool> {
+    ) -> Result<Enqueued> {
         let checking = matches!(operation, Some(crate::workflow::Operation::Check { .. }));
         if !checking {
             crate::meter::admit(self, id)?;
@@ -399,7 +438,7 @@ impl Db {
             )
             .map_err(crate::err)?;
         if duplicate {
-            return Ok(false);
+            return Ok(Enqueued::Duplicate);
         }
         // Direct edits share files. Reserve nested local folders too.
         if tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks a JOIN tasks b ON b.local=1 AND a.id<>b.id
@@ -429,6 +468,14 @@ impl Db {
         }
         tx.execute("INSERT INTO runs VALUES(?,?)", params![action, id])
             .map_err(crate::err)?;
+        let needs_title = !review && operation.is_none() &&
+            // A chat opened without a name takes it from its first message.
+            tx.execute(
+                "UPDATE tasks SET title=?1 WHERE id=?2 AND title=?3
+                    AND NOT EXISTS(SELECT 1 FROM messages WHERE task=?2 AND role='user')",
+                params![redact(&chat_title(prompt)), id, NEW_CHAT],
+            )
+            .map_err(crate::err)? == 1;
         self.msg(
             id,
             if review || checking {
@@ -442,7 +489,11 @@ impl Db {
         )
         .map_err(crate::err)?;
         tx.commit().map_err(crate::err)?;
-        Ok(true)
+        Ok(if needs_title {
+            Enqueued::NeedsTitle
+        } else {
+            Enqueued::Queued
+        })
     }
 }
 
@@ -511,6 +562,85 @@ mod tests {
         assert_eq!(db.quotas().unwrap()[0]["used"], 91);
         db.account("different").unwrap();
         assert!(db.quotas().unwrap().is_empty());
+    }
+    #[test]
+    fn new_chat_is_named_by_its_first_message_only() {
+        let mut db = Db::open(Path::new(":memory:")).unwrap();
+        db.0.execute("INSERT INTO projects VALUES('repo')", [])
+            .unwrap();
+        for (id, title) in [("a", NEW_CHAT), ("b", "Named")] {
+            db.prepare(id, "repo", "abc", title, 0).unwrap();
+            db.status(id, "Ready").unwrap();
+        }
+        let action = || uuid::Uuid::new_v4().to_string();
+        db.queue("a", &action(), "\n  Fix   the login\nmore", false)
+            .unwrap();
+        db.queue("b", &action(), "Fix the login", false).unwrap();
+        assert_eq!(db.task("a").unwrap().title, "Fix the login");
+        assert_eq!(db.task("b").unwrap().title, "Named");
+        db.status("a", "Ready").unwrap();
+        db.0.execute("UPDATE tasks SET title=? WHERE id='a'", [NEW_CHAT])
+            .unwrap();
+        db.queue("a", &action(), "Second message", false).unwrap();
+        assert_eq!(db.task("a").unwrap().title, NEW_CHAT);
+        assert_eq!(chat_title(&"x".repeat(80)).chars().count(), 60);
+    }
+    #[test]
+    fn native_checks_and_repairs_never_name_a_new_chat() {
+        use crate::workflow::Operation;
+        let mut db = Db::open(Path::new(":memory:")).unwrap();
+        db.0.execute("INSERT INTO projects VALUES('repo')", [])
+            .unwrap();
+        db.prepare("chat", "repo", "abc", NEW_CHAT, 0).unwrap();
+        db.status("chat", "Ready").unwrap();
+        let key = "a".repeat(64);
+        let check = Operation::Check {
+            key: key.clone(),
+            script: "false".into(),
+            approved: true,
+        };
+        assert_eq!(
+            db.enqueue("chat", "one", "Local checks", false, None, Some(&check))
+                .unwrap(),
+            Enqueued::Queued
+        );
+        db.status("chat", "Failed").unwrap();
+        db.0.execute(
+            "UPDATE settings SET value=json_set(value,'$.status','Failed') WHERE key='check:chat'",
+            [],
+        )
+        .unwrap();
+        let repair = Operation::Repair {
+            key,
+            ticket: "one".into(),
+        };
+        assert_eq!(
+            db.enqueue(
+                "chat",
+                "two",
+                "Repair this diagnostic",
+                false,
+                Some("codex"),
+                Some(&repair),
+            )
+            .unwrap(),
+            Enqueued::Queued
+        );
+        assert_eq!(db.task("chat").unwrap().title, NEW_CHAT);
+        assert!(db.transcript("chat", 60_000).unwrap().is_empty());
+        db.status("chat", "Finished").unwrap();
+        let first = "Check retries\n\nBuild\nTrace the path.";
+        assert_eq!(
+            db.enqueue("chat", "three", first, false, None, None)
+                .unwrap(),
+            Enqueued::NeedsTitle
+        );
+        assert_eq!(
+            db.enqueue("chat", "three", first, false, None, None)
+                .unwrap(),
+            Enqueued::Duplicate
+        );
+        assert_eq!(db.task("chat").unwrap().title, "Check retries");
     }
     #[test]
     fn unread_only_clears_for_the_latest_rendered_message() {

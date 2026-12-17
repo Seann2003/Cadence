@@ -1037,15 +1037,6 @@ aside header .ic {
 .worklog p:last-child {
   padding-bottom: 0;
 }
-.taskActions button {
-  padding: 11px;
-  justify-content: flex-start;
-  width: 100%;
-}
-.taskActions button:last-child {
-  margin-top: 8px;
-  border-top: 1px solid var(--line);
-}
 #app:has(aside[hidden]) #notice {
   top: 64px;
   bottom: auto;

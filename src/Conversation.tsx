@@ -13,7 +13,7 @@ import {
 import { timeline, type Message } from "./model";
 
 // Repeating snapshot updates must not parse the entire transcript again.
-const Reply = memo(function Reply({ body }: { body: string }) {
+export const Reply = memo(function Reply({ body }: { body: string }) {
   return (
     <div className="message">
       <Markdown

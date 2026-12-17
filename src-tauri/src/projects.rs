@@ -1,5 +1,5 @@
 use crate::{
-    workspace::{git, root},
+    workspace::{checkout_root, git, head},
     Result,
 };
 use std::{fs, path::Path};
@@ -97,7 +97,7 @@ pub fn create(parent: &Path, name: &str, source: &str, input: &str) -> Result<St
         )
         .map_err(|e| format!("{e} Check {} before retrying.", dest.display()))?;
 
-        return root(&dest);
+        return checkout_root(&dest);
     }
     folder_path(&dest)
 }
@@ -119,20 +119,36 @@ pub fn folder_path(path: &Path) -> Result<String> {
         .map_err(|_| "Invalid project path.".into())
 }
 
-// A failed Git operation must never silently switch an isolated task to direct edits.
+// Only the selected folder counts. Git itself also searches parent folders.
+pub fn git_marker(path: &Path) -> Result<Option<fs::FileType>> {
+    match fs::symlink_metadata(path.join(".git")) {
+        Ok(m) if m.is_dir() || m.is_file() => Ok(Some(m.file_type())),
+        Ok(_) => Err("Invalid Git metadata.".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 pub fn local_stamp(repo: &str) -> Result<Option<String>> {
     let path = Path::new(repo);
     if folder_path(path)? != repo {
         return Err("Project moved. Select its folder again.".into());
     }
-    match fs::symlink_metadata(path.join(".git")) {
-        Ok(_) if root(path)? == repo => Ok(None),
-        Ok(_) => Err("Select the Git project root.".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            crate::cleanup::identity(path).map(Some)
+    if git_marker(path)?.is_some() {
+        if checkout_root(path)? != repo {
+            return Err("Select the Git project root.".into());
         }
-        Err(e) => Err(e.to_string()),
+        match head(repo) {
+            Ok(_) => return Ok(None),
+            // An unborn branch in an empty repository has no base for a worktree.
+            // A broken HEAD or other Git failure must not enable direct edits.
+            Err(_)
+                if git(path, &["symbolic-ref", "HEAD"])?.starts_with("refs/heads/")
+                    && git(path, &["rev-list", "--all", "--max-count=1"])?.is_empty() => {}
+            Err(e) => return Err(e),
+        }
     }
+    crate::cleanup::identity(path).map(Some)
 }
 
 pub fn check_files(files: &str) -> Result<Vec<String>> {
@@ -205,6 +221,42 @@ mod tests {
         fs::create_dir(folder.join(".git")).unwrap();
         assert!(local_stamp(&path).is_err());
         assert!(local_stamp(&test_repository(dir.path())).unwrap().is_none());
+    }
+
+    #[test]
+    fn only_a_checkout_at_the_selected_folder_enables_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = test_repository(tmp.path());
+        let root = Path::new(&repo);
+        let sub = create(root, "package", "new", "").unwrap();
+        assert!(local_stamp(&sub).unwrap().is_some());
+        let linked = root.parent().unwrap().join("linked");
+        git(
+            root,
+            &["worktree", "add", "-b", "linked", linked.to_str().unwrap()],
+        )
+        .unwrap();
+        assert!(linked.join(".git").is_file());
+        assert!(local_stamp(linked.to_str().unwrap()).unwrap().is_none());
+        std::os::unix::fs::symlink(root.join(".git"), Path::new(&sub).join(".git")).unwrap();
+        assert!(local_stamp(&sub).is_err());
+        fs::rename(root.join(".git"), root.join("saved")).unwrap();
+        assert!(git_marker(root).unwrap().is_none());
+        assert!(local_stamp(&repo).unwrap().is_some());
+    }
+
+    #[test]
+    fn empty_repository_opens_without_a_commit_but_broken_head_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = create(tmp.path(), "empty", "new", "").unwrap();
+        let path = Path::new(&repo);
+        git(path, &["init", "-b", "main"]).unwrap();
+        assert!(local_stamp(&repo).unwrap().is_some());
+        assert!(head(&repo).is_err());
+        let repo = test_repository(tmp.path());
+        let path = Path::new(&repo);
+        git(path, &["symbolic-ref", "HEAD", "refs/heads/missing"]).unwrap();
+        assert!(local_stamp(&repo).is_err());
     }
 
     #[test]

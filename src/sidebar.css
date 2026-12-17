@@ -56,7 +56,7 @@ aside .scope {
 .projectHeading .push {
   font: 12px var(--code);
 }
-.projectHeading .clip {
+.projectHeading .clip.path {
   direction: rtl;
   text-align: left;
 }
@@ -111,4 +111,103 @@ aside .scope {
 }
 .sessionInfo code {
   white-space: pre-wrap;
+}
+.sectionHead {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+.sectionHead .projectHeading {
+  padding-right: 34px;
+}
+.headAction,
+.rowAction {
+  position: absolute;
+  right: 4px;
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  opacity: 0;
+  color: var(--sub);
+}
+.sectionHead:hover .headAction,
+.sessionWrap:hover .rowAction,
+.headAction:focus-visible,
+.rowAction:focus-visible {
+  opacity: 1;
+}
+.sessionWrap {
+  position: relative;
+}
+.rowAction {
+  top: 8px;
+  background: var(--rail);
+}
+.sessionRow .caption .state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 12px;
+}
+.sessionRow .caption .project {
+  color: var(--sub);
+}
+.sessionRow .caption .state + .project::before {
+  content: "· ";
+}
+.emptySection {
+  margin: 0 0 2px 31px;
+  color: var(--sub);
+  font-size: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sessionRow .spin {
+    animation: turn 1s linear infinite;
+  }
+}
+.sidebarView {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sidebarView fieldset {
+  border: 0;
+  padding: 0 0 0 22px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 40vh;
+  overflow: auto;
+}
+.sidebarView fieldset:disabled {
+  opacity: 0.5;
+}
+.sidebarView .choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sidebarView .item {
+  justify-content: start;
+  padding: 7px 9px;
+}
+button.headTitle {
+  display: block;
+  padding: 3px 6px;
+  margin-left: -6px;
+}
+.chatSummary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: start;
+}
+header .summaryButton {
+  color: var(--sub);
+  padding: 6px 9px;
+  gap: 6px;
+  font-size: 13px;
 }

@@ -6,6 +6,7 @@ import {
   IconBrandClaude,
   IconChevronRight,
   IconGauge,
+  IconInfoCircle,
   IconRefresh,
 } from "@tabler/icons-react";
 import { contextPercent, spendLabel } from "./Metering";
@@ -194,6 +195,14 @@ export function Usage({
           >
             <div className="line">
               <b>Account usage</b>
+              <button
+                className="ic"
+                title="Provider and privacy"
+                aria-label="Provider and privacy"
+                onClick={() => settings("Provider and privacy")}
+              >
+                <IconInfoCircle />
+              </button>
               <button
                 className="push muted"
                 onClick={() => toggle(!left)}

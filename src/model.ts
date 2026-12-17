@@ -66,7 +66,7 @@ export type Snapshot = {
   claude_error: string | null;
   tasks: Task[];
   projects: string[];
-  local_projects: string[];
+  git_projects: string[];
   selected: string | null;
   concurrency: number;
   slots: { used: number; detached: number; uncertain: number };
@@ -176,28 +176,118 @@ export type SidebarData = {
   sessions: ExternalSession[];
   warnings: string[];
 };
-export type Scope = "all" | "needs" | "project";
+export type Scope = "all" | "needs";
 export type Entry = Task | ExternalSession;
+export const NEW_CHAT = "New chat";
 
-export function groupedTasks(
+// What a chat is doing, in words and a tone, for the sidebar.
+export function chatStatus(t: Task): { label: string; tone: string } {
+  switch (t.status) {
+    case "Approval":
+      return { label: "Needs approval", tone: "amber" };
+    case "Starting":
+    case "Running":
+      return { label: "Working", tone: "blue" };
+    case "Queued":
+      return { label: "Queued", tone: "muted" };
+    case "Stopping":
+      return { label: "Stopping", tone: "muted" };
+    case "Preparing":
+      return { label: "Preparing", tone: "muted" };
+    case "Finished":
+      return { label: "Done", tone: "green" };
+    case "Failed":
+      return { label: "Failed", tone: "red" };
+    case "Interrupted":
+      return { label: "Interrupted", tone: "amber" };
+    case "Detached":
+    case "Check workspace":
+      return { label: "Check workspace", tone: "amber" };
+    case "Stopped":
+      return { label: "Stopped", tone: "muted" };
+    default:
+      return {
+        label: t.last_message_id === null ? "New" : "Idle",
+        tone: "muted",
+      };
+  }
+}
+
+// Sidebar preferences stay on this Mac. `projects: null` shows every project.
+export type ChatGroup = { id: string; name: string; chats: string[] };
+export type SidebarView = { projects: string[] | null; groups: ChatGroup[] };
+const viewKey = "cadence.sidebarView";
+export function loadView(): SidebarView {
+  try {
+    const v = JSON.parse(localStorage.getItem(viewKey) ?? "null");
+    const strings = (a: unknown) =>
+      Array.isArray(a) && a.every((x) => typeof x === "string");
+    return {
+      projects: strings(v?.projects) ? v.projects : null,
+      groups: Array.isArray(v?.groups)
+        ? v.groups.filter(
+            (g: ChatGroup) =>
+              typeof g?.id === "string" &&
+              typeof g.name === "string" &&
+              strings(g.chats),
+          )
+        : [],
+    };
+  } catch {
+    return { projects: null, groups: [] };
+  }
+}
+export const saveView = (v: SidebarView) =>
+  localStorage.setItem(viewKey, JSON.stringify(v));
+
+export type Section = {
+  key: string;
+  name: string;
+  /** Project path, for project sections. */
+  path?: string;
+  /** Custom group id, for custom sections. */
+  group?: string;
+  rows: Entry[];
+};
+export function sidebarSections(
   tasks: Task[],
   sidebar: SidebarData,
   scope: Scope,
-  project: string,
-) {
-  const groups = new Map<string, Entry[]>();
-  const current = sidebar.groups[project] ?? project;
-  function add(group: string, row: Entry) {
-    if (scope === "project" && group !== current) return;
-    if (!groups.has(group)) groups.set(group, []);
-    groups.get(group)!.push(row);
+  projects: string[],
+  view: SidebarView,
+): Section[] {
+  const groupOf = (repo: string) => sidebar.groups[repo] ?? repo;
+  const shown = (path: string) =>
+    !view.projects || view.projects.includes(path);
+  const placed = new Map<string, string>();
+  for (const g of view.groups) for (const c of g.chats) placed.set(c, g.id);
+  const custom = view.groups.map(
+    (g): Section => ({ key: "g/" + g.id, name: g.name, group: g.id, rows: [] }),
+  );
+  const byProject = new Map<string, Section>();
+  const projectSection = (path: string) => {
+    if (!byProject.has(path))
+      byProject.set(path, { key: "p/" + path, name: path, path, rows: [] });
+    return byProject.get(path)!;
+  };
+  function add(path: string, row: Entry) {
+    if (!shown(path)) return;
+    const g = "status" in row ? placed.get(row.id) : undefined;
+    const section = g && custom.find((s) => s.group === g);
+    (section || projectSection(path)).rows.push(row);
   }
-  for (const task of tasks) {
-    if (scope !== "needs" || needs(task))
-      add(sidebar.groups[task.repo] ?? task.repo, task);
+  for (const task of tasks)
+    if (scope !== "needs" || needs(task)) add(groupOf(task.repo), task);
+  if (scope !== "needs") {
+    for (const s of sidebar.sessions) add(s.group, s);
+    // Every open project gets a section, so a chat is one click away.
+    for (const path of projects) if (shown(path)) projectSection(path);
   }
-  if (scope !== "needs") for (const s of sidebar.sessions) add(s.group, s);
-  return groups;
+  return [
+    // Empty groups stay visible in "All" so they can be filled or deleted.
+    ...custom.filter((s) => s.rows.length || scope === "all"),
+    ...byProject.values(),
+  ];
 }
 
 export function compactRows(rows: Entry[], selected?: string) {

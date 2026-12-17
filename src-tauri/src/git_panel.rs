@@ -4,7 +4,7 @@ use crate::{
     integration::{check_operation, clean, freeze, patch, target_branch},
     projects,
     store::redact,
-    workspace::{self, git, git_index},
+    workspace::{git, git_index},
     Desktop, Result, Shared,
 };
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ pub fn project(state: &Desktop, repo: &str) -> Result<()> {
             |r| r.get(0),
         )
         .map_err(err)?;
-    if !known || workspace::root(Path::new(repo))? != repo {
+    if !known || projects::local_stamp(repo)?.is_some() {
         return Err("Select a registered Git repository.".into());
     }
     Ok(())
@@ -728,6 +728,9 @@ mod tests {
         let remote = execute(&state, target(), Operation::Remote).unwrap();
         assert!(remote["origin"].is_null());
         assert!(remote.get("key").is_none());
+        let path = Path::new(&repo);
+        fs::rename(path.join(".git"), path.join("saved")).unwrap();
+        assert!(execute(&state, target(), Operation::Remote).is_err());
     }
 
     #[test]

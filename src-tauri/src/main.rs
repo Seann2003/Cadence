@@ -1,4 +1,5 @@
 mod agents;
+mod ask;
 mod claude;
 mod cleanup;
 mod communication;
@@ -221,7 +222,7 @@ fn snapshot(state: State<Shared>) -> Result<Value> {
     let slots = scheduling::slots(&db)?;
     let concurrency = scheduling::limit(&db)?;
     let meters = meter::snapshot(&db).map_err(err)?;
-    let tasks = db.for_list().map_err(err)?;
+    let mut tasks = db.for_list().map_err(err)?;
     let links = communication::links(&db)?;
     let sending = communication::sending(&db)?;
     let mut stmt =
@@ -233,10 +234,10 @@ fn snapshot(state: State<Shared>) -> Result<Value> {
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
     let mut policies = HashMap::new();
-    let mut local_projects = vec![];
+    let mut git_projects = vec![];
     for repo in &projects {
-        if db.local_stamp(repo).map_err(err)?.is_some() {
-            local_projects.push(repo.clone())
+        if db.local_stamp(repo).map_err(err)?.is_none() {
+            git_projects.push(repo.clone())
         }
         if let Some(p) = policy::stored(&db, repo)? {
             policies.insert(repo.clone(), p);
@@ -247,6 +248,13 @@ fn snapshot(state: State<Shared>) -> Result<Value> {
     let selected = db.setting("selected").map_err(err)?;
     drop(stmt);
     drop(db);
+    // A saved project may have lost its checkout. Never reclassify its existing tasks.
+    git_projects.retain(|repo| matches!(projects::git_marker(repo.as_ref()), Ok(Some(_))));
+    for task in &mut tasks {
+        if task.branch.is_some() && !git_projects.contains(&task.repo) {
+            task.branch = None;
+        }
+    }
     let live = state.live.lock().unwrap();
     let previews: HashMap<_, _> = live
         .iter()
@@ -263,7 +271,7 @@ fn snapshot(state: State<Shared>) -> Result<Value> {
     let claude = binary(&paths, "claude");
     Ok(json!({
         "previews":previews,"steering": steering, "links": links, "sending": sending,
-        "meters": meters, "local_projects": local_projects, "policies": policies,
+        "meters": meters, "git_projects": git_projects, "policies": policies,
         "claude": claude.as_deref().ok().and_then(claude::version),
         "claude_error": claude.as_ref().err(),
         "provider": codex.as_deref().ok().and_then(provider::version),
@@ -668,6 +676,27 @@ fn set_limit(state: State<Shared>, id: String, budget: i64) -> Result<()> {
     Ok(())
 }
 #[tauri::command]
+fn rename_task(state: State<Shared>, id: String, title: String) -> Result<()> {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() || title.chars().count() > 120 {
+        return Err("Enter a chat name up to 120 characters.".into());
+    }
+    let n = state
+        .db
+        .lock()
+        .unwrap()
+        .0
+        .execute(
+            "UPDATE tasks SET title=? WHERE id=?",
+            params![store::redact(&title), id],
+        )
+        .map_err(err)?;
+    if n == 0 {
+        return Err("Chat not found.".into());
+    }
+    Ok(())
+}
+#[tauri::command]
 fn dismiss_quota(state: State<Shared>, app: AppHandle, id: i64, reset: i64) -> Result<()> {
     state
         .db
@@ -797,7 +826,8 @@ fn run_task(
     agent_limits: Option<agents::Limits>,
     operation: Option<workflow::Operation>,
 ) -> Result<()> {
-    submit_run(
+    let titler = app.clone();
+    let title_request = submit_run(
         state.inner(),
         move |finished| {
             refresh(&app);
@@ -823,9 +853,74 @@ fn run_task(
             },
             operation,
         }),
+    )?;
+    if let Some((chat, first)) = title_request {
+        tauri::async_runtime::spawn(name_chat(titler, chat, first));
+    }
+    Ok(())
+}
+// Replace the first-line name with an agent-written one, unless the user renamed it meanwhile.
+async fn name_chat(app: AppHandle, id: String, prompt: String) {
+    let state = app.state::<Shared>();
+    let Ok(task) = state.task(&id) else { return };
+    let placeholder = store::redact(&store::chat_title(&prompt));
+    let Ok(binary) = state.binary(&task.provider) else {
+        return;
+    };
+    // The editable brief appends criteria and project notes after the request.
+    // Keep those additions out of the separate title request.
+    let input: String = prompt
+        .trim_start()
+        .split("\n\n")
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(4000)
+        .collect();
+    let reply = ask::ask(
+        &task.provider,
+        &binary,
+        ask::TITLE,
+        &input,
+        std::time::Duration::from_secs(90),
     )
+    .await;
+    let Some(title) = reply.ok().as_deref().and_then(ask::clean_title) else {
+        return;
+    };
+    let changed = state.db.lock().unwrap().0.execute(
+        "UPDATE tasks SET title=? WHERE id=? AND title=?",
+        params![store::redact(&title), id, placeholder],
+    );
+    if changed.is_ok_and(|n| n > 0) {
+        refresh(&app);
+    }
+}
+#[tauri::command]
+async fn summarize_task(state: State<'_, Shared>, id: String) -> Result<String> {
+    let task = state.task(&id)?;
+    let transcript = state
+        .db
+        .lock()
+        .unwrap()
+        .transcript(&id, 60_000)
+        .map_err(err)?;
+    if transcript.is_empty() {
+        return Err("Nothing to summarize yet. Send a message first.".into());
+    }
+    let binary = state.binary(&task.provider)?;
+    let summary = ask::ask(
+        &task.provider,
+        &binary,
+        ask::SUMMARY,
+        &transcript,
+        std::time::Duration::from_secs(180),
+    )
+    .await?;
+    Ok(store::redact(&summary))
 }
 
+// Only the transaction that names a new chat can request an agent title.
 fn submit_run(
     state: &Shared,
     changed: impl Fn(bool) + Send + Sync + 'static,
@@ -834,7 +929,7 @@ fn submit_run(
     prompt: String,
     reviewer: Option<ReviewRequest>,
     options: Option<RunOptions>,
-) -> Result<()> {
+) -> Result<Option<(String, String)>> {
     let RunOptions {
         setup_only,
         agent_limits,
@@ -892,6 +987,7 @@ fn submit_run(
     )?;
     state.restore(&task)?;
     let (tx, mut rx) = mpsc::unbounded_channel();
+    let title_request;
     {
         let mut live = state.live.lock().unwrap();
         let mut db = state.db.lock().unwrap();
@@ -905,7 +1001,7 @@ fn submit_run(
         {
             return Err("Task settings changed. Review them before sending.".into());
         }
-        if !db.enqueue(
+        title_request = match db.enqueue(
             &id,
             &action,
             if checking {
@@ -925,8 +1021,10 @@ fn submit_run(
             (!checking).then_some(recipient.as_str()),
             operation.as_ref(),
         )? {
-            return Ok(());
-        }
+            store::Enqueued::Duplicate => return Ok(None),
+            store::Enqueued::Queued => None,
+            store::Enqueued::NeedsTitle => Some((id.clone(), prompt.clone())),
+        };
         live.insert(id.clone(), Live::new(tx));
     }
     changed(false);
@@ -1097,7 +1195,7 @@ fn submit_run(
         s.slots_changed.notify_waiters();
         changed(true);
     });
-    Ok(())
+    Ok(title_request)
 }
 
 fn tray_action(app: &AppHandle, action: &str) {
@@ -1190,6 +1288,8 @@ fn main() {
             dismiss,
             dismiss_quota,
             set_limit,
+            rename_task,
+            summarize_task,
             erase,
             respond,
             stop,

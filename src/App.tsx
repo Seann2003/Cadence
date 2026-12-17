@@ -12,6 +12,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   IconWaveform,
   IconMessages,
+  IconListDetails,
   IconEdit,
   IconFolderPlus,
   IconFolder,
@@ -39,8 +40,6 @@ import {
   IconRefresh,
   IconPlus,
   IconArrowRight,
-  IconInfoCircle,
-  IconDots,
   IconLayoutSidebar,
 } from "@tabler/icons-react";
 import {
@@ -59,6 +58,10 @@ import {
   type Snapshot,
   type Policy,
   providerName,
+  NEW_CHAT,
+  loadView,
+  saveView,
+  type SidebarView,
   type Message,
 } from "./model";
 import {
@@ -69,6 +72,8 @@ import {
 } from "./Settings";
 import { Usage } from "./Usage";
 import { Projects } from "./Projects";
+import { ChatSummary } from "./Summary";
+import { EditGroup, MoveToGroup, SidebarProjects } from "./SidebarView";
 import { AgentActivity } from "./AgentActivity";
 import { TaskMessages, address } from "./TaskMessages";
 import {
@@ -99,6 +104,7 @@ import { Privacy } from "./Privacy";
 import { Metering, ContextWarning } from "./Metering";
 
 // macOS WebViews may not expose randomUUID for a custom URL scheme.
+const lastAgent = "cadence.lastAgent";
 function actionId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 15) | 64;
@@ -114,7 +120,7 @@ function actionId() {
 const initial: Snapshot = {
   tasks: [],
   projects: [],
-  local_projects: [],
+  git_projects: [],
   selected: null,
   concurrency: 2,
   slots: { used: 0, detached: 0, uncertain: 0 },
@@ -135,7 +141,7 @@ function Status({ t }: { t: Task }) {
   if (active(t)) return <IconLoader2 className="blue" />;
   return t.status === "Finished" ? (
     <IconCircleCheck className="green" />
-  ) : t.local ? (
+  ) : !t.branch ? (
     <IconFolder className="muted" />
   ) : (
     <IconGitBranch className="muted" />
@@ -218,6 +224,13 @@ function App() {
     warnings: [],
   });
   const [external, setExternal] = useState<ExternalSession>();
+  const [view, setView] = useState(loadView);
+  const updateView = (next: SidebarView) => {
+    saveView(next);
+    setView(next);
+  };
+  // The chat or custom group a sidebar dialog is acting on.
+  const [grouping, setGrouping] = useState("");
   const scanNumber = useRef(0);
   const drafts = useRef(new Map<string, string>());
   const [modal, open] = useState(""),
@@ -228,8 +241,7 @@ function App() {
     [matches, setMatches] = useState<string[]>([]),
     [messages, setMessages] = useState<Message[]>([]),
     [draft, setDraft] = useState("");
-  const [limit, setLimit] = useState(0),
-    [pending, setPending] = useState(""),
+  const [pending, setPending] = useState(""),
     [pages, setPages] = useState<number[]>([]),
     [hasOlder, older] = useState(false);
   const [gitTab, setGitTab] = useState<Tab>("Changes");
@@ -238,9 +250,9 @@ function App() {
     feed = useRef<HTMLDivElement>(null),
     loading = useRef(false);
   const project = repo ?? data.selected ?? data.projects[0] ?? "";
+  const gitProject = data.git_projects.includes(project);
   const inWorkspace = modal === "Pull requests" || modal === "Issues";
-  const inbox = useInbox(project, inWorkspace);
-  const [source, setSource] = useState<Source>();
+  const inbox = useInbox(gitProject ? project : "", gitProject && inWorkspace);
   const limitsLocked = data.slots.used > 0 || data.tasks.some(active);
   const here = data.tasks.filter((t) => t.repo === project);
   const task = here.find((t) => t.id === selected) ?? here[0];
@@ -274,18 +286,20 @@ function App() {
     return () => clearTimeout(timer);
   }, [data.quotas]);
   const [settings, setSettings] = useState<Policy>();
-  const [target, setTarget] = useState("");
   const policy = data.policies?.[project];
-  const localProject = data.local_projects.includes(project);
+  const gitTask = gitProject && task?.local === false;
+  const unavailable = !gitProject && task?.local === false;
   const isClaude = task?.provider === "claude";
   const provider = providerName(task?.provider);
-  const locked = ["Check workspace", "Detached"].includes(task?.status);
+  const processBlocked = ["Check workspace", "Detached"].includes(task?.status);
+  const locked = unavailable || processBlocked;
   const [reviewer, setReviewer] = useState("");
   const receiver = reviewer || task?.provider;
   const receiverReady = receiver === "claude" ? data.claude : data.provider;
   const receiverNeedsTrust = receiver === "claude" && !policy?.claude_trusted;
   const needsTrust = isClaude && !policy?.claude_trusted;
-  const setup = (task?.setup_pending || task?.cleaned) && policy?.setup;
+  const setup =
+    gitTask && (task.setup_pending || task.cleaned) && policy?.setup;
   const providerError = isClaude ? data.claude_error : data.error;
   const projectSettings = () =>
     perform(async () => {
@@ -317,9 +331,10 @@ function App() {
     if (projectPaths) scan().catch((e) => fail(String(e)));
   }, [projectPaths]);
   useEffect(() => {
-    if (!sidebar.enabled) return;
     const reload = () => {
-      if (!loading.current) scan().catch((e) => fail(String(e)));
+      if (loading.current) return;
+      refresh().catch((e) => fail(String(e)));
+      if (sidebar.enabled) scan().catch((e) => fail(String(e)));
     };
     window.addEventListener("focus", reload);
     return () => window.removeEventListener("focus", reload);
@@ -327,18 +342,27 @@ function App() {
   const close = () => {
     setAllowAgents(false);
     setRepair(undefined);
-    setSource(undefined);
     setExternal(undefined);
+    setGrouping("");
     setReviewer("");
-    setTarget("");
     open("");
     query("");
     fail("");
   };
+  useLayoutEffect(() => {
+    if (!gitProject && (inWorkspace || modal === "Git & GitHub")) close();
+    if (unavailable && (modal === "Run with " + provider + "?" || modal === "Project guide")) close();
+    if (!gitTask) {
+      setPatch(null);
+      if (["Apply locally?", "Ask reviewer?", "Retry setup?", "Run checks"].includes(modal))
+        close();
+    }
+  }, [gitProject, gitTask, unavailable, provider, modal]);
   const change = (path: string, key = "") => {
     setRepo(path);
-    if (!key) setScope(path ? "project" : "all");
-    invoke("select_project", { repo: path }).catch((e) => fail(String(e)));
+    invoke("select_project", { repo: path })
+      .then(refresh)
+      .catch((e) => fail(String(e)));
     select(key);
     setPatch(null);
     close();
@@ -435,12 +459,13 @@ function App() {
       }
       if (e.key === "n") {
         e.preventDefault();
-        open(project ? "New task" : "Projects");
+        if (project) newChat(project);
+        else open("New chat in");
       }
     }
     window.addEventListener("keydown", keyboard);
     return () => window.removeEventListener("keydown", keyboard);
-  }, [modal, project, id, info?.warn, warning, busy, data.projects]);
+  }, [modal, project, id, info?.warn, warning, busy, data]);
   useLayoutEffect(() => {
     currentId.current = id;
     setRepair(undefined);
@@ -557,12 +582,51 @@ function App() {
     </div>
   );
   const pick = () => open("Add project");
-  const startProject = async (path: string) => {
-    await refresh();
-    change(path);
-    setScope("all");
-    open("New task");
+  // Like T3 Code: a new chat opens straight away with the agent you used last.
+  // Agent, model and permissions stay changeable in the composer until the
+  // first message, which also names the chat.
+  const createChat = async (path: string, from?: Source, snapshot = data) => {
+    const local = !snapshot.git_projects.includes(path);
+    const empty =
+      !from &&
+      snapshot.tasks.find(
+        (t) =>
+          t.repo === path &&
+          t.local === local &&
+          t.title === NEW_CHAT &&
+          t.status === "Ready" &&
+          t.last_message_id === null,
+      );
+    if (view.projects && !view.projects.includes(path))
+      updateView({ ...view, projects: [...view.projects, path] });
+    if (empty) return change(path, empty.id);
+    const provider =
+      task?.provider ??
+      localStorage.getItem(lastAgent) ??
+      (data.provider || !data.claude ? "codex" : "claude");
+    const key = await invoke<string>(from ? "github_task" : "create_task", {
+      ...(from && {
+        root: from.root,
+        origin: from.origin,
+        pull: from.pull,
+        number: from.number,
+      }),
+      task: {
+        repo: path,
+        provider,
+        mode: null,
+        id: actionId(),
+        title: from
+          ? ("#" + from.number + " " + from.title).slice(0, 120)
+          : NEW_CHAT,
+        budget: 0,
+      },
+    });
+    if (scope === "needs") setScope("all");
+    change(path, key);
   };
+  const newChat = (path: string, from?: Source) =>
+    perform(() => createChat(path, from));
   const add = (source: string, name: string, input: string) =>
     perform(async () => {
       const result = await invoke<{ path: string } | null>("add_project", {
@@ -571,7 +635,9 @@ function App() {
         input,
       });
       if (!result) return;
-      await startProject(result.path);
+      const snapshot = await invoke<Snapshot>("snapshot");
+      setScope("all");
+      await createChat(result.path, undefined, snapshot);
     });
   const review = () =>
     perform(async () => {
@@ -625,6 +691,7 @@ function App() {
               }
             : null,
       });
+      localStorage.setItem(lastAgent, task.provider);
       if (!repair && pending === draft) {
         drafts.current.delete(id);
         setDraft("");
@@ -735,15 +802,15 @@ function App() {
             className="new"
             onClick={() =>
               project
-                ? open("New task")
+                ? newChat(project)
                 : data.projects.length
-                  ? open("Projects")
+                  ? open("New chat in")
                   : pick()
             }
             disabled={busy}
           >
             <IconEdit />
-            New task<kbd>⌘ N</kbd>
+            New chat<kbd>⌘ N</kbd>
           </button>
           <button className="muted" onClick={() => open("Search tasks")}>
             <IconSearch />
@@ -785,12 +852,16 @@ function App() {
             <span className="clip">{folder(project) || "No project"}</span>
             <IconChevronDown />
           </button>
-          {project && (
+          {data.projects.length > 1 && (
             <button
               className="ic"
-              aria-pressed={scope === "project"}
-              title="Only this project"
-              onClick={() => setScope(scope === "project" ? "all" : "project")}
+              aria-pressed={!!view.projects}
+              title={
+                view.projects
+                  ? "Sidebar shows " + view.projects.length + " projects"
+                  : "Sidebar shows all projects"
+              }
+              onClick={() => open("Projects in sidebar")}
             >
               <IconFilter />
             </button>
@@ -828,27 +899,37 @@ function App() {
         <TaskList
           tasks={data.tasks}
           sidebar={sidebar}
-          project={project}
+          projects={data.projects}
+          view={view}
           scope={scope}
           busy={busy}
           choose={choose}
           selected={id}
+          newChat={newChat}
+          organize={(t) => {
+            setGrouping(t.id);
+            open("Move to group");
+          }}
+          editGroup={(g) => {
+            setGrouping(g);
+            open("Edit group");
+          }}
         />
-        {project && !focusMode && (
-          <InboxButtons inbox={inbox} show={open} busy={busy} />
-        )}
-        {project && !localProject && !focusMode && (
-          <GitDock
-            key={project + id}
-            repo={project}
-            task={task?.local ? undefined : task}
-            disabled={busy}
-            dialog={modal === "Git & GitHub"}
-            open={(tab) => {
-              setGitTab(tab);
-              open("Git & GitHub");
-            }}
-          />
+        {gitProject && !focusMode && (
+          <>
+            <InboxButtons inbox={inbox} show={open} busy={busy} />
+            <GitDock
+              key={project + id}
+              repo={project}
+              task={task?.local ? undefined : task}
+              disabled={busy}
+              dialog={modal === "Git & GitHub"}
+              open={(tab) => {
+                setGitTab(tab);
+                open("Git & GitHub");
+              }}
+            />
+          </>
         )}
         {!focusMode && !modal && (
           <Usage data={data} task={task} open={open} refresh={refresh} />
@@ -867,7 +948,13 @@ function App() {
           )}
           {task && (
             <>
-              <span className="headTitle clip">{task.title}</span>
+              <button
+                className="headTitle clip"
+                title="Rename chat"
+                onClick={() => open("Rename chat")}
+              >
+                {task.title}
+              </button>
               <span className="tag">
                 <Status t={task} />
                 {task.status}
@@ -891,7 +978,16 @@ function App() {
               {task.agent_count > 0 && !modal && (
                 <AgentActivity key={task.id} task={task} />
               )}
-              {!task.local && (
+              <button
+                className="summaryButton"
+                title="Summarize what this chat did"
+                disabled={!task.last_message_id}
+                onClick={() => open("Chat summary")}
+              >
+                <IconListDetails />
+                Summary
+              </button>
+              {gitTask && (
                 <button
                   className="changes"
                   disabled={busy || active(task) || locked}
@@ -901,13 +997,6 @@ function App() {
                   Changes
                 </button>
               )}
-              <button
-                className="ic"
-                title="Task actions"
-                onClick={() => open("Task actions")}
-              >
-                <IconDots />
-              </button>
             </>
           )}
         </header>
@@ -917,14 +1006,14 @@ function App() {
             <IconWaveform className="mark" />
             <h1>
               {project
-                ? "Start your first task"
+                ? "Start your first chat"
                 : data.projects.length
                   ? "Choose a project"
                   : "Open your first project"}
             </h1>
             <p>
               {project
-                ? localProject
+                ? !gitProject
                   ? "Tasks work directly in " +
                     folder(project) +
                     ", one at a time."
@@ -940,15 +1029,15 @@ function App() {
               disabled={busy}
               onClick={() =>
                 project
-                  ? open("New task")
+                  ? newChat(project)
                   : data.projects.length
-                    ? open("Projects")
+                    ? open("New chat in")
                     : pick()
               }
             >
               {project ? <IconPlus /> : <IconFolderPlus />}
               {project
-                ? "New task"
+                ? "New chat"
                 : data.projects.length
                   ? "Choose project"
                   : "Add project"}
@@ -961,7 +1050,7 @@ function App() {
               Local history · No Cadence analytics
             </button>
           </div>
-        ) : patch !== null ? (
+        ) : gitTask && patch !== null ? (
           <div className="column grow diff">
             <div className="line info">
               <IconGitBranch />
@@ -1071,34 +1160,43 @@ function App() {
             <div className="scroll feed" ref={feed}>
               <div className="measure">
                 {paging}
-                {messages.length === 0 && task.status === "Ready" && (
-                  <div className="ready">
-                    {task.local ? (
-                      <IconFolder className="accent" />
-                    ) : (
-                      <IconGitBranch className="accent" />
-                    )}
-                    <b>Ready in {folder(task.repo)}</b>
-                    <p>
-                      {task.local ? (
-                        "Changes are made directly in this folder. Only one task can run here at a time."
+                {!unavailable &&
+                  messages.length === 0 &&
+                  task.status === "Ready" && (
+                    <div className="ready">
+                      {!gitTask ? (
+                        <IconFolder className="accent" />
                       ) : (
-                        <>
-                          Start from commit <code>{task.base.slice(0, 8)}</code>
-                          . Your original checkout stays untouched.
-                        </>
+                        <IconGitBranch className="accent" />
                       )}
-                    </p>
-                    <button
-                      className="btn"
-                      onClick={() => {
-                        editDraft(task.title);
-                        editor.current?.focus();
-                      }}
-                    >
-                      Use task name as prompt <IconArrowRight />
-                    </button>
-                  </div>
+                      <b>Ready in {folder(task.repo)}</b>
+                      <p>
+                        {task.local ? (
+                          "Changes are made directly in this folder. Only one task can run here at a time."
+                        ) : (
+                          <>
+                            Start from commit{" "}
+                            <code>{task.base.slice(0, 8)}</code>. Your original
+                            checkout stays untouched.
+                          </>
+                        )}
+                      </p>
+                      <button
+                        className="btn"
+                        onClick={() => {
+                          editDraft(task.title);
+                          editor.current?.focus();
+                        }}
+                      >
+                        Use task name as prompt <IconArrowRight />
+                      </button>
+                    </div>
+                  )}
+                {unavailable && (
+                  <p role="status">
+                    This chat’s workspace is unavailable. Open the project
+                    folder again to start a new chat.
+                  </p>
                 )}
                 <Conversation messages={messages} useDraft={appendUpdate} />
                 {!before && active(task) && liveText && (
@@ -1111,7 +1209,7 @@ function App() {
                     Back to latest
                   </button>
                 )}
-                {locked && (
+                {processBlocked && (
                   <div className="request">
                     <p>
                       {task.status === "Detached"
@@ -1210,7 +1308,7 @@ function App() {
                     </div>
                   </div>
                 )}
-                {!task.local &&
+                {gitTask &&
                   (task.status === "Finished" ||
                     (!active(task) && !!evidence.last)) && (
                     <button className="btn primary" onClick={review}>
@@ -1356,28 +1454,28 @@ function App() {
                 <div className="foot">
                   <WorkflowPicker
                     guide={() => prepare("Project guide")}
-                    busy={busy}
+                    busy={busy || unavailable}
                     mode={engineering}
                     choose={(m) => {
                       chooseMode(m);
                       localStorage.setItem("engineering:" + id, m);
                     }}
                   />
-                  {task.local ? (
-                    <>
-                      <IconFolder />
-                      <span className="clip" title={task.repo}>
-                        {folder(task.repo)}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <IconGitBranch />
-                      <span className="clip" title={"cadence/" + id}>
-                        cadence/{id.slice(0, 8)} · {task.base.slice(0, 8)}
-                      </span>
-                    </>
-                  )}
+                  <button
+                    title={"Open in Terminal · " + (gitTask ? task.branch : task.repo)}
+                    aria-label="Open in Terminal"
+                    disabled={busy || unavailable}
+                    onClick={() =>
+                      perform(() => invoke("inspect", { id, terminal: true }))
+                    }
+                  >
+                    {gitTask ? <IconGitBranch /> : <IconFolder />}
+                    <span className="clip">
+                      {gitTask
+                        ? `cadence/${id.slice(0, 8)} · ${task.base.slice(0, 8)}`
+                        : folder(task.repo)}
+                    </span>
+                  </button>
                   <span className="push" />
                   {focusMode ? (
                     <button
@@ -1392,12 +1490,14 @@ function App() {
                     </button>
                   ) : (
                     <>
-                      {!task.local && <IconLock />}
-                      {task.local
-                        ? "Local folder"
-                        : task.cleaned
-                          ? "Branch retained"
-                          : "Isolated worktree"}
+                      {gitTask && <IconLock />}
+                      {unavailable
+                        ? "Workspace unavailable"
+                        : task.local
+                          ? "Local folder"
+                          : task.cleaned
+                            ? "Branch retained"
+                            : "Isolated worktree"}
                     </>
                   )}
                 </div>
@@ -1456,21 +1556,17 @@ function App() {
       )}
       {modal && (
         <Modal key={modal} title={modal} close={close} busy={busy}>
-          {inWorkspace && (
+          {gitProject && inWorkspace && (
             <WorkspaceInbox
               key={project + modal}
               section={modal}
               inbox={inbox}
               busy={busy}
               perform={perform}
-              start={(entry) => {
-                setSource(entry);
-                setTarget(entry.repo);
-                open("New task");
-              }}
+              start={(entry) => newChat(entry.repo, entry)}
             />
           )}
-          {modal === "Git & GitHub" && (
+          {gitProject && modal === "Git & GitHub" && (
             <Repository
               repo={project}
               task={task?.local ? undefined : task}
@@ -1484,7 +1580,7 @@ function App() {
               repo={project}
               busy={busy}
               initial={settings}
-              local={localProject}
+              local={!gitProject}
               save={(settings, approveSetup) =>
                 perform(async () => {
                   await invoke("save_policy", {
@@ -1752,54 +1848,51 @@ function App() {
               )}
             </form>
           )}
-          {modal === "Task actions" && task && (
-            <div className="taskActions">
-              <p>
-                {task.title} · {folder(task.repo)} ·{" "}
-                {task.local ? "Local folder" : task.base.slice(0, 8)}
-              </p>
-              <button
-                onClick={() => {
-                  close();
-                  perform(() => invoke("inspect", { id, terminal: true }));
-                }}
-              >
-                <IconTerminal2 />
-                Open in Terminal
-              </button>
-              <button onClick={projectSettings}>
-                <IconSettings />
-                Project settings
-              </button>
-              <button onClick={() => open("Task usage")}>
-                <IconGauge />
-                Token budget
-              </button>
-              <button onClick={() => open("Provider and privacy")}>
-                <IconInfoCircle />
-                Provider and privacy
-              </button>
-              <button
-                className="red"
-                disabled={active(task)}
-                onClick={() => open("Clear conversation?")}
-              >
-                <IconTrash />
-                Clear local conversation
-              </button>
-            </div>
-          )}
-          {(modal === "Projects" || modal === "Add project") && (
+          {(modal === "Projects" ||
+            modal === "New chat in" ||
+            modal === "Add project") && (
             <Projects
               adding={modal === "Add project"}
               projects={data.projects}
               current={project}
               busy={busy}
-              choose={(path) => change(path)}
+              choose={(path) =>
+                modal === "New chat in" ? newChat(path) : change(path)
+              }
               add={add}
               toggle={() => {
                 fail("");
                 open(modal === "Projects" ? "Add project" : "Projects");
+              }}
+            />
+          )}
+          {modal === "Projects in sidebar" && (
+            <SidebarProjects
+              projects={data.projects}
+              view={view}
+              save={(projects) => {
+                updateView({ ...view, projects });
+                close();
+              }}
+            />
+          )}
+          {modal === "Move to group" && (
+            <MoveToGroup
+              chat={grouping}
+              view={view}
+              save={(next) => {
+                updateView(next);
+                close();
+              }}
+            />
+          )}
+          {modal === "Edit group" && (
+            <EditGroup
+              group={grouping}
+              view={view}
+              save={(next) => {
+                updateView(next);
+                close();
               }}
             />
           )}
@@ -1863,7 +1956,7 @@ function App() {
                 {new Date(external.updated * 1000).toLocaleString()}
                 <br />
                 <code>{external.cwd}</code>
-                {external.branch && (
+                {!external.local && external.branch && (
                   <>
                     <br />
                     <code>{external.branch}</code>
@@ -1937,117 +2030,36 @@ function App() {
               </div>
             </>
           )}
-          {modal === "New task" && (
+          {modal === "Chat summary" && task && <ChatSummary task={task} />}
+          {modal === "Rename chat" && task && (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                const form = new FormData(e.currentTarget);
-                const title = String(form.get("title") ?? "").trim();
-                const path = String(form.get("project"));
+                const title = String(
+                  new FormData(e.currentTarget).get("title") ?? "",
+                ).trim();
                 if (!title) return;
                 perform(async () => {
-                  const key = await invoke<string>(
-                    source ? "github_task" : "create_task",
-                    {
-                      ...(source && {
-                        root: source.root,
-                        origin: source.origin,
-                        pull: source.pull,
-                        number: source.number,
-                      }),
-                      task: {
-                        repo: path,
-                        provider: form.get("provider"),
-                        mode: form.get("mode") || null,
-                        id: actionId(),
-                        title,
-                        budget: limit,
-                      },
-                    },
-                  );
-                  if (scope === "needs") setScope("all");
-                  setLimit(0);
-                  change(path, key);
+                  await invoke("rename_task", { id, title });
+                  close();
                 });
               }}
             >
-              {source ? (
-                <>
-                  <input type="hidden" name="project" value={source.repo} />
-                  <p>
-                    {source.origin} · {source.pull ? "Pull request" : "Issue"} #
-                    {source.number}
-                  </p>
-                  <p className="gitText">{source.repo}</p>
-                  <p>
-                    Creating this task adds the repository to Cadence and
-                    prepares an editable draft with the GitHub link. The
-                    worktree starts at local HEAD.
-                  </p>
-                </>
-              ) : (
-                <label>
-                  Project
-                  <select
-                    name="project"
-                    defaultValue={project}
-                    onChange={(e) => setTarget(e.target.value)}
-                    required
-                  >
-                    {data.projects.map((path) => (
-                      <option key={path} value={path}>
-                        {folder(path)} · {path}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
               <label>
-                Task name
+                Chat name
                 <input
                   className="form-control"
-                  autoFocus
                   name="title"
                   maxLength={120}
-                  defaultValue={
-                    source
-                      ? ("#" + source.number + " " + source.title).slice(0, 120)
-                      : ""
-                  }
-                  placeholder="Retry failed requests"
+                  defaultValue={task.title}
                   required
                 />
               </label>
-              <div className="taskOptions">
-                <label>
-                  Agent
-                  <select name="provider" defaultValue="codex">
-                    <option value="codex">Codex</option>
-                    <option value="claude">Claude</option>
-                  </select>
-                </label>
-                <Permissions mode={data.policies?.[target || project]?.mode} />
-              </div>
-              <label>
-                Token limit · 0 for no limit
-                <input
-                  className="form-control"
-                  type="number"
-                  min={0}
-                  max={1000000000}
-                  value={limit}
-                  onChange={(e) => setLimit(Number(e.target.value))}
-                />
-              </label>
-              <p>
-                {data.local_projects.includes(target || project)
-                  ? "Tasks edit this folder directly, one at a time."
-                  : "Creates a worktree from the current commit."}{" "}
-                No agent starts until you send a message.
+              <p className="small">
+                New chats are named from their first message.
               </p>
               <button className="btn primary" disabled={busy}>
-                <IconPlus />
-                {busy ? "Creating…" : "Create task"}
+                Save name
               </button>
             </form>
           )}
@@ -2321,15 +2333,17 @@ function App() {
               </div>
             </>
           )}
-          {modal === "Clear conversation?" && (
+          {modal === "Clear conversation?" && task && (
             <>
               <p>
-                Remove local messages and the draft, then start with a fresh
+                Remove local messages and the draft for <b>{task.title}</b>,
+                then start with a fresh
                 session. Task links are removed. Copies in other conversations,
                 project files, usage and provider history remain.
               </p>
               <button
                 className="btn red"
+                disabled={busy || active(task)}
                 onClick={() =>
                   perform(async () => {
                     await invoke("erase", { id });
@@ -2386,6 +2400,16 @@ function App() {
               <p>
                 Close the window during a run to keep working in the menu bar.
               </p>
+              {task && (
+                <button
+                  className="btn red"
+                  disabled={busy || active(task)}
+                  onClick={() => open("Clear conversation?")}
+                >
+                  <IconTrash />
+                  Clear local conversation
+                </button>
+              )}
             </>
           )}
           {errorBox}

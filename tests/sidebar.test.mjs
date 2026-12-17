@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compactRows, groupedTasks } from "../src/model.ts";
+import { chatStatus, compactRows, sidebarSections } from "../src/model.ts";
 
 const sidebar = {
   groups: { "/linked": "/main" },
@@ -11,23 +11,43 @@ const tasks = [
   { repo: "/linked", id: "b", status: "Running", provider: "codex" },
   { repo: "/else", id: "c", status: "Interrupted", provider: "codex" },
 ];
-test("worktrees share a group while attention is global and CLI history stays separate", () => {
-  const groups = groupedTasks(tasks, sidebar, "all", "/else");
-  assert.deepEqual([...groups.keys()], ["/main", "/else"]);
+const all = { projects: null, groups: [] };
+const ids = (sections) =>
+  Object.fromEntries(sections.map((s) => [s.key, s.rows.map((r) => r.id)]));
+test("worktrees share a section, every project gets one and attention is global", () => {
   assert.deepEqual(
-    groups.get("/main").map((t) => t.id),
-    ["a", "b", "cli"],
+    ids(sidebarSections(tasks, sidebar, "all", ["/main", "/empty"], all)),
+    { "p//main": ["a", "b", "cli"], "p//else": ["c"], "p//empty": [] },
   );
   assert.deepEqual(
-    [...groupedTasks(tasks, sidebar, "project", "/linked").keys()],
-    ["/main"],
+    ids(sidebarSections(tasks, sidebar, "needs", ["/main", "/empty"], all)),
+    { "p//main": ["a"], "p//else": ["c"] },
+  );
+});
+test("specific projects filter sections and custom groups take their chats", () => {
+  const view = {
+    projects: ["/main"],
+    groups: [
+      { id: "g", name: "Auth", chats: ["b", "c"] },
+      { id: "e", name: "Empty", chats: [] },
+    ],
+  };
+  assert.deepEqual(
+    ids(sidebarSections(tasks, sidebar, "all", ["/main", "/else"], view)),
+    { "g/g": ["b"], "g/e": [], "p//main": ["a", "cli"] },
   );
   assert.deepEqual(
-    [...groupedTasks(tasks, sidebar, "needs", "/linked").values()]
-      .flat()
-      .map((t) => t.id),
-    ["a", "c"],
+    ids(sidebarSections(tasks, sidebar, "needs", ["/main"], view)),
+    { "p//main": ["a"] },
   );
+});
+test("chat status names approvals, work and completion", () => {
+  const label = (status, last_message_id = 1) =>
+    chatStatus({ status, last_message_id }).label;
+  assert.equal(label("Approval"), "Needs approval");
+  assert.equal(label("Running"), "Working");
+  assert.equal(label("Finished"), "Done");
+  assert.equal(label("Ready", null), "New");
 });
 test("collapsed history keeps running, blocked, unread and selected tasks accessible", () => {
   const older = Array.from({ length: 7 }, (_, i) => ({

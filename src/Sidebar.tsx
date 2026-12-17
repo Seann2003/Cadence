@@ -1,22 +1,27 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import {
+  IconAlertTriangle,
   IconBrandClaude,
   IconBrandOpenai,
   IconChevronDown,
   IconChevronRight,
-  IconGitBranch,
+  IconCircleCheck,
+  IconDots,
+  IconFolders,
+  IconLoader2,
+  IconPlus,
   IconTerminal2,
 } from "@tabler/icons-react";
 import {
-  active,
+  chatStatus,
   compactRows,
   folder,
-  groupedTasks,
-  needs,
   providerName,
+  sidebarSections,
   type Entry,
   type Scope,
   type SidebarData,
+  type SidebarView,
   type Task,
 } from "./model";
 import "./sidebar.css";
@@ -25,77 +30,81 @@ type Props = {
   selected?: string;
   busy: boolean;
   choose: (row: Entry) => void;
+  /** Opens the "move to group" dialog for a chat. */
+  organize?: (task: Task) => void;
 };
+
+function StatusIcon({ tone, label }: { tone: string; label: string }) {
+  if (label === "Working")
+    return <IconLoader2 className="blue spin" aria-hidden />;
+  if (tone === "amber" || tone === "red")
+    return <IconAlertTriangle className={tone} aria-hidden />;
+  if (tone === "green") return <IconCircleCheck className="green" aria-hidden />;
+  return null;
+}
 
 export function SessionRow({
   row,
   selected,
   busy,
   choose,
-  search,
+  organize,
 }: Props & { row: Entry; search?: boolean }) {
   const task = "status" in row ? row : null;
-  const unread = task?.unread;
-  const status =
-    task?.status === "Approval"
-      ? "Needs approval"
-      : (task?.status ?? "CLI history");
-  const tone = !task
-    ? "muted"
-    : needs(task)
-      ? "amber"
-      : active(task)
-        ? "blue"
-        : "";
+  const status = task
+    ? chatStatus(task)
+    : { label: "CLI history", tone: "muted" };
   const Brand = row.provider === "claude" ? IconBrandClaude : IconBrandOpenai;
-  const branch = row.branch?.replace(
-    /^cadence\/([0-9a-f]{8})-.+$/,
-    "cadence/$1",
-  );
+  const project = folder(row.repo) || row.repo;
   return (
-    <button
-      className="item list-group-item sessionRow"
-      disabled={busy}
-      aria-current={task?.id === selected && !!task}
-      title={[
-        row.title,
-        providerName(row.provider),
-        "cwd" in row ? row.cwd : row.repo,
-        row.branch,
-      ]
-        .filter(Boolean)
-        .join("\n")}
-      onClick={() => choose(row)}
-    >
-      <Brand
-        className={row.provider === "claude" ? "claudeMark" : "codexMark"}
-        aria-label={providerName(row.provider)}
-        role="img"
-      />
-      <span className="grow">
-        <span className="clip">{row.title}</span>
-        <span className="caption">
-          <span className={tone}>{status}</span>
-          {search ? (
-            <span className="clip">{folder(row.repo)}</span>
-          ) : branch ? (
-            <>
-              <IconGitBranch />
-              <span className="clip">{branch}</span>
-            </>
-          ) : "updated" in row ? (
-            <span className="clip">
-              {new Date(row.updated * 1000).toLocaleDateString()}
+    <div className="sessionWrap">
+      <button
+        className="item list-group-item sessionRow"
+        disabled={busy}
+        aria-current={task?.id === selected && !!task}
+        title={[
+          row.title,
+          providerName(row.provider),
+          "cwd" in row ? row.cwd : row.repo,
+          row.branch,
+        ]
+          .filter(Boolean)
+          .join("\n")}
+        onClick={() => choose(row)}
+      >
+        <Brand
+          className={row.provider === "claude" ? "claudeMark" : "codexMark"}
+          aria-label={providerName(row.provider)}
+          role="img"
+        />
+        <span className="grow">
+          <span className="clip">{row.title}</span>
+          <span className="caption">
+            <span className={"state " + status.tone}>
+              <StatusIcon {...status} />
+              {status.label}
             </span>
-          ) : null}
+            <span className="clip project">{project}</span>
+          </span>
         </span>
-      </span>
-      {unread ? (
-        <span className="unread" role="img" aria-label="Unread reply" />
-      ) : !task ? (
-        <IconTerminal2 className="muted" />
-      ) : null}
-    </button>
+        {task?.unread ? (
+          <span className="unread" role="img" aria-label="Unread reply" />
+        ) : !task ? (
+          <IconTerminal2 className="muted" />
+        ) : null}
+      </button>
+      {task && organize && (
+        <button
+          className="ic rowAction"
+          title="Move to group"
+          aria-label={"Move " + row.title + " to a group"}
+          disabled={busy}
+          onClick={() => organize(task)}
+        >
+          <IconFolders />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -106,75 +115,113 @@ export function TaskList({
   tasks,
   sidebar,
   scope,
-  project,
+  projects,
+  view,
+  newChat,
+  editGroup,
   ...props
 }: Props & {
   tasks: Task[];
   sidebar: SidebarData;
   scope: Scope;
-  project: string;
+  projects: string[];
+  view: SidebarView;
+  newChat: (path: string) => void;
+  editGroup: (id: string) => void;
 }) {
   const [folded, fold] = useState<Record<string, boolean>>({});
   const [expanded, expand] = useState<Record<string, boolean>>({});
-  const groups = groupedTasks(tasks, sidebar, scope, project);
+  const sections = sidebarSections(tasks, sidebar, scope, projects, view);
   const list = useRef<HTMLDivElement>(null);
-  // A task opened from search or created from a CLI session may be in a folded group.
-  const selectedGroup = sidebar.groups[project] ?? project;
+  // A chat opened from search or created elsewhere may be in a folded section.
+  const selectedSection = sections.find((s) =>
+    s.rows.some((r) => "status" in r && r.id === props.selected),
+  )?.key;
   useLayoutEffect(() => {
-    const key = scope + "/" + selectedGroup;
+    if (!selectedSection) return;
+    const key = scope + "/" + selectedSection;
     fold((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
-  }, [props.selected, selectedGroup, scope]);
+  }, [props.selected, selectedSection, scope]);
   const positions = useRef(new Map<string, number>());
-  const view = scope === "project" ? project : scope;
   useLayoutEffect(() => {
     const el = list.current!;
-    el.scrollTop = positions.current.get(view) ?? 0;
+    el.scrollTop = positions.current.get(scope) ?? 0;
     return () => {
-      positions.current.set(view, el.scrollTop);
+      positions.current.set(scope, el.scrollTop);
     };
-  }, [view]);
-  const paths = Array.from(groups.keys());
+  }, [scope]);
   const names = new Set<string>(),
     repeated = new Set<string>();
-  for (const path of paths) {
+  for (const { path } of sections) {
+    if (!path) continue;
     const name = folder(path)!;
     if (names.has(name)) repeated.add(name);
     names.add(name);
   }
   return (
     <div className="items list-group sessions" ref={list}>
-      {paths.map((path) => {
-        const rows = groups.get(path)!;
+      {sections.map(({ key: id, name: label, path, group, rows }) => {
         const compact = compactRows(rows, props.selected);
         const more = rows.length - compact.length;
-        const key = scope + "/" + path;
+        const key = scope + "/" + id;
         const closed = folded[key];
         const unread = rows.filter((r) => "status" in r && r.unread).length;
-        const name = folder(path) || path;
+        const name = path ? folder(path) || path : label;
         return (
           <section key={key}>
-            <button
-              className="projectHeading"
-              title={path}
-              aria-expanded={!closed}
-              onClick={() => fold({ ...folded, [key]: !closed })}
-            >
-              {closed ? <IconChevronRight /> : <IconChevronDown />}
-              <span className="clip">{repeated.has(name) ? path : name}</span>
-              {closed && unread > 0 && (
-                <span
-                  className="unread"
-                  role="img"
-                  aria-label={unread + " unread"}
-                />
+            <div className="sectionHead">
+              <button
+                className="projectHeading"
+                title={path ?? label}
+                aria-expanded={!closed}
+                onClick={() => fold({ ...folded, [key]: !closed })}
+              >
+                {closed ? <IconChevronRight /> : <IconChevronDown />}
+                {group && <IconFolders className="accent" />}
+                <span className={path ? "clip path" : "clip"}>
+                  {path && repeated.has(name) ? path : name}
+                </span>
+                {closed && unread > 0 && (
+                  <span
+                    className="unread"
+                    role="img"
+                    aria-label={unread + " unread"}
+                  />
+                )}
+                <span className="push">{rows.length}</span>
+              </button>
+              {path ? (
+                <button
+                  className="ic headAction"
+                  title={"New chat in " + name}
+                  aria-label={"New chat in " + name}
+                  disabled={props.busy}
+                  onClick={() => newChat(path)}
+                >
+                  <IconPlus />
+                </button>
+              ) : (
+                <button
+                  className="ic headAction"
+                  title="Rename or delete group"
+                  aria-label={"Edit group " + label}
+                  disabled={props.busy}
+                  onClick={() => editGroup(group!)}
+                >
+                  <IconDots />
+                </button>
               )}
-              <span className="push">{rows.length}</span>
-            </button>
+            </div>
             {!closed && (
               <>
                 {(expanded[key] ? rows : compact).map((row) => (
                   <SessionRow key={entryKey(row)} row={row} {...props} />
                 ))}
+                {!rows.length && (
+                  <p className="emptySection">
+                    {group ? "Move chats here from their row menu." : "No chats yet."}
+                  </p>
+                )}
                 {more > 0 && (
                   <button
                     className="moreRows"
@@ -191,13 +238,13 @@ export function TaskList({
           </section>
         );
       })}
-      {!groups.size && (
+      {!sections.length && (
         <p className="hint">
           {scope === "needs"
             ? "Nothing needs attention."
-            : project
-              ? "Create your first task."
-              : "Add or choose a project."}
+            : projects.length
+              ? "No projects selected. Choose projects to show."
+              : "Add a project to start a chat."}
         </p>
       )}
     </div>

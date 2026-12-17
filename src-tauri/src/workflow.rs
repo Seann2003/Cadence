@@ -492,6 +492,7 @@ mod tests {
                 ..Default::default()
             }),
         )
+        .map(|_| ())
     }
 
     async fn settled(s: &Shared, id: &str) -> Check {

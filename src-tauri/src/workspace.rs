@@ -76,14 +76,17 @@ pub(super) fn git_index(dir: &Path, args: &[&str], index: Option<&Path>) -> Resu
         .to_string())
 }
 
-pub fn root(path: &Path) -> Result<String> {
+pub fn checkout_root(path: &Path) -> Result<String> {
     let root = git(path, &["rev-parse", "--show-toplevel"])?;
     let dir = Path::new(&root).canonicalize().map_err(|e| e.to_string())?;
-    git(&dir, &["rev-parse", "--verify", "HEAD^{commit}"])
-        .map_err(|_| "Select a Git repository with at least one commit.")?;
     dir.into_os_string()
         .into_string()
         .map_err(|_| "This path isn't valid UTF-8.".into())
+}
+pub fn root(path: &Path) -> Result<String> {
+    let repo = checkout_root(path)?;
+    head(&repo).map_err(|_| "Select a Git repository with at least one commit.")?;
+    Ok(repo)
 }
 pub fn head(repo: &str) -> Result<String> {
     git(Path::new(repo), &["rev-parse", "--verify", "HEAD^{commit}"])
@@ -124,6 +127,7 @@ pub fn verify(repo: &str, path: &Path, id: &str) -> Result<()> {
         != path
         || Path::new(&root(path)?) != path
         || path == Path::new(repo)
+        || crate::projects::git_marker(Path::new(repo))?.is_none()
         || common(path)? != common(Path::new(repo))?
         || git(path, &["symbolic-ref", "--short", "HEAD"])? != branch(id)
     {

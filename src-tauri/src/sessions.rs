@@ -152,12 +152,17 @@ impl External {
         if cwd.starts_with(app_data) {
             return false;
         }
-        let root = cwd.ancestors().find(|p| p.join(".git").exists());
-        let dir = root.unwrap_or(&cwd);
-        self.local = root.is_none();
-        if !app_data.starts_with(dir) && cwd.is_dir() {
-            if let Ok(repo) = projects::folder_path(dir) {
-                self.stamp = cleanup::identity(dir).ok();
+        // Keep the session scoped to its own folder, even inside another checkout.
+        let Ok(marker) = projects::git_marker(&cwd) else {
+            return true;
+        };
+        self.local = marker.is_none();
+        if self.local {
+            self.branch.clear();
+        }
+        if !app_data.starts_with(&cwd) && cwd.is_dir() {
+            if let Ok(repo) = projects::folder_path(&cwd) {
+                self.stamp = cleanup::identity(&cwd).ok();
                 self.group = group(&repo);
                 self.repo = repo;
             }
@@ -497,6 +502,25 @@ mod tests {
         assert!(read(None).sessions.is_empty());
         assert!(state.live.lock().unwrap().is_empty());
         assert_eq!(fs::read_to_string(file).unwrap(), record.to_string());
+    }
+
+    #[test]
+    fn session_in_a_subfolder_keeps_its_scope() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = projects::test_repository(temp.path());
+        let sub = projects::create(Path::new(&repo), "package", "new", "").unwrap();
+        let mut row = External::new(
+            "codex",
+            &Uuid::new_v4().to_string(),
+            &sub,
+            "Task",
+            "main",
+            1,
+        )
+        .unwrap();
+        assert!(row.locate(&temp.path().join("app")));
+        assert_eq!(row.repo, sub);
+        assert!(row.local && row.branch.is_empty());
     }
 
     #[test]
