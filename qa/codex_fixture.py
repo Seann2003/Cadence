@@ -18,12 +18,17 @@ receive("initialize")
 send(id=1, result={"userAgent": "cadence/0.177.4 (fixture)"})
 receive("initialized")
 receive("config/read")
-restricted = "--disable" in sys.argv
+restricted = "hooks" in sys.argv
+agents = "agents.enabled=true" in sys.argv
+maximum = next((int(arg.split("=")[1]) for arg in sys.argv if arg.startswith("agents.max_threads=")), None)
+assert agents == bool(maximum)
+assert sys.argv[sys.argv.index("multi_agent")-1] == ("--enable" if agents else "--disable")
 features = {key: not restricted for key in ("hooks", "plugins", "apps")}
 if restricted:
     for key in features:
         assert sys.argv[sys.argv.index(key)-1] == "--disable"
-send(id=2, result={"config": {"features": features, "mcp_servers": {"helper": {"enabled": True}}, "analytics": {"enabled": False}, "otel": {
+features["multi_agent"] = agents
+send(id=2, result={"config": {"features": features, "agents":dict(enabled=agents,max_concurrent_threads_per_session=maximum), "mcp_servers": {"helper": {"enabled": True}}, "analytics": {"enabled": False}, "otel": {
     "exporter": "none", "metrics_exporter": "none", "trace_exporter": "none"}}})
 assert not receive("account/read")["refreshToken"]
 send(id=5,result={"userId":"fixture"})
@@ -103,14 +108,35 @@ if goal in ("accept", "activity"):
     send(id=lookup["id"], result=dict(thread=dict(id="private-child",
         source=dict(subAgent=dict(thread_spawn=dict(parent_thread_id=thread))),
         agentNickname="Ada", agentRole="explorer")))
+    send(method="turn/started", params=dict(threadId="private-child",
+         turn=dict(id="child-turn",rootTurnId="turn",status="inProgress")))
+    if goal == "accept":
+        def ask(number, target, turn_id):
+            send(id=number,method="item/commandExecution/requestApproval",params=dict(
+                threadId=target,turnId=turn_id,command="echo stale" if number==22 else "echo child",cwd=os.getcwd(),kind="command"))
+        for number, target, turn_id in [(20,"stranger","child-turn"), (21,"private-child","stale")]:
+            ask(number,target,turn_id)
+            assert json.loads(input()) == dict(id=number, result=dict(decision="decline"))
+        ask(22,"private-child","child-turn")
+        send(method="serverRequest/resolved", params=dict(threadId="private-child",requestId=22))
+        ask(23,"private-child","child-turn")
+        send(method="serverRequest/resolved", params=dict(threadId="stranger",requestId=23))
+        assert json.loads(input()) == dict(id=23,result=dict(decision="accept"))
     for n in [5, 9, 9]:
         send(method="thread/tokenUsage/updated", params=dict(threadId="private-child",
              turnId="child-turn", tokenUsage=dict(total=dict(totalTokens=n))))
     item("private-child", "commandExecution", command="do not persist command", status="completed",
          commandActions=[dict(type="read", path="/private/app/parser.rs")])
     item("private-child", "agentMessage", text="Code checked", phase="final_answer")
+    if goal == "accept":
+        # A replacement turn outside this run must invalidate the old turn
+        # even when its completion event has not arrived yet.
+        send(method="turn/started", params=dict(threadId="private-child",
+             turn=dict(id="another-turn", rootTurnId="other-root", status="inProgress")))
+        ask(24, "private-child", "child-turn")
+        assert json.loads(input()) == dict(id=24, result=dict(decision="decline"))
     item(thread, "subAgentActivity", agentThreadId="private-child",agentPath="/root/Ada",kind="completed")
-    send(method="turn/completed", params=dict(threadId="private-child",turn=dict(id="turn",status="completed")))
+    send(method="turn/completed", params=dict(threadId="private-child",turn=dict(id="child-turn",status="completed")))
     if goal == "activity":
         goal = "decline"
 if goal == "malformed":

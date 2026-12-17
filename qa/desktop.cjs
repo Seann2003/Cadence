@@ -153,7 +153,18 @@ const { chromium } = require("playwright"),
                 throw "Use the macOS Dictation shortcut.";
               return;
             }
+            case "force_stop":
+              if (body.run !== t.detached_run || t.id !== body.id)
+                throw Error("Wrong run");
+              t.status = "Interrupted";
+              t.detached_run = null;
+              return;
             case "snapshot":
+              window.detach = () => {
+                t.status = "Detached";
+                t.detached_run = "stale-run";
+                window.onChange({ event: "changed" });
+              };
               if (window.long) state.tasks[0].last_message_id = 161;
               return structuredClone(state);
             case "add_project": {
@@ -529,6 +540,7 @@ const { chromium } = require("playwright"),
                 return;
               }
               window.allowedAgents = body.allowAgents;
+              window.agentLimits = body.agentLimits;
               t.agent_count = 3;
               t.agent_revision = 1;
               window.finishChild = () => {
@@ -541,6 +553,7 @@ const { chromium } = require("playwright"),
               state.approvals[t.id] = [
                 {
                   key: "k",
+                  agent: "Ada",
                   command: "npm run index:local",
                   reason: "Rebuild fixture",
                   cwd: "/tmp/Atlas",
@@ -820,8 +833,18 @@ const { chromium } = require("playwright"),
     await dialog.waitFor({ state: "hidden" });
     await p.fill("textarea", "Please check local indexes.");
     await p.keyboard.press("Enter");
+    const codexHelpers = dialog.getByLabel(
+      "Allow Codex subagents for this turn",
+    );
+    assert.equal(await codexHelpers.isChecked(), false);
+    await codexHelpers.check();
+    await dialog.getByLabel("Max helpers").fill("9");
+    await click("Send to Codex");
+    assert.equal(await dialog.isVisible(), true);
+    await codexHelpers.uncheck();
     await click("Send to Codex");
     await p.waitForSelector(".request");
+    await p.locator(".request").getByText("Ada").waitFor();
     await shot("approval");
     await click("Dismiss warning");
     await p.getByText("Low Codex allowance").waitFor();
@@ -1064,9 +1087,16 @@ const { chromium } = require("playwright"),
     });
     assert.equal(await delegation.isChecked(), false);
     await delegation.check();
+    await dialog.getByLabel("Max helpers").fill("3");
+    await dialog.getByLabel("Turn token limit").fill("60000");
+    await shot("limits-small");
     await click("Send to Claude");
     await p.getByText("Allow this file change once?").waitFor();
     assert.equal(await p.evaluate(() => window.allowedAgents), true);
+    assert.deepEqual(await p.evaluate(() => window.agentLimits), {
+      helpers: 3,
+      tokens: 60000,
+    });
     await agents.click();
     await report.getByText("Claude").waitFor();
     await report.getByText("Run regression tests").click();
@@ -1088,6 +1118,12 @@ const { chromium } = require("playwright"),
     await p.locator("input[name=title]").fill("Summarize notes");
     await click("Create task");
     await p.getByText("Ready in Notes").waitFor();
+    await p.evaluate(() => window.detach());
+    await click("Force stop");
+    await action("Cancel");
+    await click("Force stop");
+    await action("Force stop run");
+    await p.getByText(/No saved session is available/).waitFor();
     assert.equal(await p.locator("button.changes").count(), 0);
     assert.equal(await p.getByText("Isolated worktree").count(), 0);
     await click("Project settings");
@@ -1127,7 +1163,9 @@ const { chromium } = require("playwright"),
     );
     await rail.getByRole("button", { name: /^Needs you/ }).click();
     await rail.getByText("Update search index").waitFor();
-    assert.equal(await rail.getByText("Summarize notes").count(), 0);
+    // A reclaimed task needs attention until its next explicit turn.
+    assert.equal(await rail.getByText("Summarize notes").count(), 1);
+    assert.equal(await rail.getByText("Export audit log").count(), 0);
     await rail.getByRole("button", { name: /^All / }).click();
     assert.equal(await rail.getByText("Continue claude plan").count(), 0);
     await click("CLI sessions");

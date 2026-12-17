@@ -1,5 +1,5 @@
 //! Reconcile persisted runs after losing the provider's private stdio channel.
-//! These checks do not signal a process, reconnect a pipe, or submit a turn.
+//! Sweeps never send signals. Only a separate user-confirmed action can stop a detached group.
 use crate::{err, store::Db, Result};
 use rusqlite::params;
 use std::{io, mem::MaybeUninit};
@@ -47,7 +47,11 @@ pub(crate) fn identity(pid: i32, boot: Uuid) -> Option<String> {
         return None;
     }
     let info = unsafe { info.assume_init() };
-    if info.pbi_pid != pid as u32 || info.pbi_pgid != info.pbi_pid || info.pbi_start_tvsec == 0 {
+    if info.pbi_uid != unsafe { libc::geteuid() }
+        || info.pbi_pid != pid as u32
+        || info.pbi_pgid != info.pbi_pid
+        || info.pbi_start_tvsec == 0
+    {
         return None;
     }
     Some(format!(
@@ -135,6 +139,68 @@ fn classify(pid: Option<i64>, stamp: Option<&str>, boot: Uuid) -> &'static str {
     }
 }
 
+// Called under the live and database locks. Match the confirmation to the
+// original run, then re-read the leader identity immediately before signalling.
+// A lone surviving helper cannot prove ownership of its process group.
+fn stop_detached(db: &Db, id: &str, run: &str) -> Result<u32> {
+    let task = db.task(id).map_err(err)?;
+    if task.detached_run.as_deref() != Some(run) {
+        return Err("The detached run changed. Recheck the task.".into());
+    }
+    let (pid, stamp): (i32, String) =
+        db.0.query_row(
+            "SELECT pid, process_stamp FROM tasks WHERE id=? AND status='Detached'",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(err)?;
+    let boot = boot()?;
+    if pid <= 1 || pid == unsafe { libc::getpgrp() } || identity(pid, boot).as_ref() != Some(&stamp)
+    {
+        return Err("Cannot verify the detached process. Nothing was stopped.".into());
+    }
+    db.msg(
+        id,
+        "system",
+        "Force stop requested for the detached process group.",
+    )
+    .map_err(err)?;
+    if identity(pid, boot).as_ref() != Some(&stamp) {
+        return Err("Process identity changed. Nothing was stopped.".into());
+    }
+    // SAFETY: this is the verified, same-user group created for this run.
+    if unsafe { libc::killpg(pid, libc::SIGKILL) } != 0 {
+        return Err(format!(
+            "Could not stop the process group: {}",
+            io::Error::last_os_error()
+        ));
+    }
+    Ok(pid as u32)
+}
+
+#[tauri::command]
+pub async fn force_stop(
+    state: tauri::State<'_, crate::Shared>,
+    app: tauri::AppHandle,
+    id: String,
+    run: String,
+) -> Result<()> {
+    let result = {
+        let live = state.live.lock().unwrap();
+        if live.contains_key(&id) {
+            return Err("This task is connected. Use Stop instead.".into());
+        }
+        stop_detached(&state.db.lock().unwrap(), &id, &run)
+    };
+    if let Ok(pid) = &result {
+        wait_for_helpers(*pid).await;
+    }
+    // Only the normal sweep can release the reservation once exit is proven.
+    state.recheck_processes()?;
+    crate::refresh(&app);
+    result.map(|_| ())
+}
+
 pub fn sweep(db: &Db) -> Result<usize> {
     let mut statement = db.0.prepare(
         "SELECT id,status,pid,process_stamp FROM tasks WHERE status IN ('Check workspace','Detached')"
@@ -194,6 +260,49 @@ mod tests {
         process::{Command, Stdio},
         sync::{Barrier, Mutex},
     };
+
+    #[test]
+    fn force_stop_requires_a_matching_detached_run_and_releases_only_after_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Db::open(&dir.path().join("test.sqlite")).unwrap();
+        db.0.execute("INSERT INTO projects VALUES('repo')", [])
+            .unwrap();
+        db.prepare("id", "repo", "abc", "task", 0).unwrap();
+        db.status("id", "Ready").unwrap();
+        db.queue("id", "current", "test", false).unwrap();
+        starting(&db, "id").unwrap();
+        let mut process = Command::new("/bin/cat")
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut helper = Command::new("/bin/cat")
+            .process_group(process.id() as i32)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        register(&db, "id", process.id()).unwrap();
+        assert!(stop_detached(&db, "id", "current").is_err());
+        db.status("id", "Detached").unwrap();
+        assert!(stop_detached(&db, "id", "previous").is_err());
+        db.0.execute("UPDATE tasks SET process_stamp='wrong'", [])
+            .unwrap();
+        assert!(stop_detached(&db, "id", "current").is_err());
+        assert!(process.try_wait().unwrap().is_none());
+        register(&db, "id", process.id()).unwrap();
+        stop_detached(&db, "id", "current").unwrap();
+        assert_eq!(db.task("id").unwrap().status, "Detached");
+        assert!(!process.wait().unwrap().success());
+        assert!(!helper.wait().unwrap().success());
+        assert_eq!(sweep(&db).unwrap(), 1);
+        assert_eq!(db.task("id").unwrap().status, "Interrupted");
+        assert!(stop_detached(&db, "id", "current").is_err());
+        assert!(db
+            .messages("id", None)
+            .unwrap()
+            .iter()
+            .any(|m| m.body.contains("Force stop")));
+    }
 
     #[test]
     fn survivor_detaches_then_unlocks_once_after_exit() {
@@ -345,6 +454,7 @@ mod tests {
             live: &live,
             review: false,
             id: "task",
+            limits: None,
             notify: &|| {},
         };
         for action in ["start", "resume", "expired"] {

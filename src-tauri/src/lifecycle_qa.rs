@@ -6,6 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "resource_qa.rs"]
+mod resources;
+
+fn resource_dir() -> Option<PathBuf> {
+    std::env::var_os("CADENCE_RESOURCE_QA").map(PathBuf::from)
+}
+
 struct Scenario {
     dir: Mutex<Option<tempfile::TempDir>>,
     id: String,
@@ -36,6 +43,9 @@ pub fn setup(app: &mut tauri::App) -> Desktop {
         .insert("claude", Err("Disabled for lifecycle test".into()));
     let repo = projects::test_repository(&root);
     register(&state, &repo).unwrap();
+    if resource_dir().is_some() {
+        resources::seed(&state, &repo);
+    }
     let id = prepare_task(
         &state,
         NewTask {
@@ -152,6 +162,7 @@ fn exercise(app: &AppHandle) {
             goal.into(),
             None,
             None,
+            Some(goal == "activity"),
             None,
         )
         .unwrap();
@@ -165,6 +176,9 @@ fn exercise(app: &AppHandle) {
     until("initial composer", || {
         web(app, "document.querySelector('textarea') !== null")
     });
+    if let Some(dir) = resource_dir() {
+        return resources::run(app, id, start, &dir);
+    }
     // Exercise the real IPC with a disposable worktree. Never run a bypass turn.
     assert!(task_mode(app.state(), id.clone(), Some("dangerous".into()), None).is_err());
     assert_eq!(state.task(id).unwrap().mode, "supervised");
@@ -291,7 +305,11 @@ fn exercise(app: &AppHandle) {
 
 pub fn start(app: AppHandle) {
     thread::spawn(|| {
-        thread::sleep(Duration::from_secs(65));
+        thread::sleep(Duration::from_secs(if resource_dir().is_some() {
+            240
+        } else {
+            65
+        }));
         eprintln!("Native lifecycle test did not exit");
         std::process::exit(1);
     });
@@ -318,6 +336,12 @@ pub fn verify_exit(app: &AppHandle) {
     let scenario = app.state::<Scenario>();
     let state = app.state::<Shared>();
     assert!(!state.busy());
+    if resource_dir().is_some() {
+        assert_eq!(state.task(&scenario.id).unwrap().status, "Stopped");
+        drop(scenario.dir.lock().unwrap().take());
+        println!("PASS: 100 switches, 600 messages and 10 process groups stopped");
+        return;
+    }
     assert!(app.get_webview_window("main").is_none());
     assert_eq!(state.task(&scenario.id).unwrap().status, "Finished");
     let db = state.db.lock().unwrap();

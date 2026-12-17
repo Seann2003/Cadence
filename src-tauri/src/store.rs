@@ -26,6 +26,7 @@ pub struct Task {
     pub setup_pending: bool,
     pub cleaned: bool,
     pub last_message_id: Option<i64>,
+    pub detached_run: Option<String>,
     pub agent_revision: Option<i64>,
     pub agent_count: usize,
     pub has_thread: bool,
@@ -275,13 +276,14 @@ impl Db {
     pub fn task(&self, id: &str) -> Sql<Task> {
         self.0.query_row("SELECT id,tasks.repo,base,title,status,budget,tokens,warned,draft,thread,
             provider,mode_override,coalesce(mode_override,mode,'supervised'),setup_pending,
-            cleaned_source IS NOT NULL,(SELECT max(id) FROM messages WHERE task=tasks.id),thread IS NOT NULL OR source_session IS NOT NULL,local,model,effort,fast,unread,source_session,aa.revision,coalesce(aa.agents,0)
+            cleaned_source IS NOT NULL,(SELECT max(id) FROM messages WHERE task=tasks.id),thread IS NOT NULL OR source_session IS NOT NULL,local,model,effort,fast,unread,source_session,aa.revision,coalesce(aa.agents,0),
+            CASE WHEN status='Detached' THEN (SELECT action FROM runs WHERE task=tasks.id ORDER BY rowid DESC LIMIT 1) END
             FROM tasks LEFT JOIN project_settings USING(repo) LEFT JOIN agent_activity aa ON aa.task=tasks.id WHERE id=?", [id], |r| Ok(Task {
             id:r.get(0)?,repo:r.get(1)?,base:r.get(2)?,title:r.get(3)?,status:r.get(4)?,
             budget:r.get(5)?,tokens:r.get(6)?,warned:r.get(7)?,draft:r.get(8)?,thread:r.get(9)?,
             provider:r.get(10)?,mode_override:r.get(11)?,mode:r.get(12)?,setup_pending:r.get(13)?,
             cleaned:r.get(14)?,last_message_id:r.get(15)?,has_thread:r.get(16)?,local:r.get(17)?,model:r.get(18)?,effort:r.get(19)?,fast:r.get(20)?,
-            unread:r.get(21)?,source_session:r.get(22)?,agent_revision:r.get(23)?,agent_count:r.get(24)?,branch:(!r.get::<_,bool>(17)?).then(||crate::workspace::branch(id))
+            unread:r.get(21)?,source_session:r.get(22)?,agent_revision:r.get(23)?,agent_count:r.get(24)?,detached_run:r.get(25)?,branch:(!r.get::<_,bool>(17)?).then(||crate::workspace::branch(id))
         }))
     }
     pub fn local_stamp(&self, repo: &str) -> Sql<Option<String>> {

@@ -333,6 +333,7 @@ mod tests {
             db: &db,
             live: &live,
             id: "a",
+            limits: None,
             notify: &|| {},
             review: false,
         };

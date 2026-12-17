@@ -300,6 +300,7 @@ function App() {
     return () => window.removeEventListener("focus", reload);
   }, [sidebar.enabled]);
   const close = () => {
+    setAllowAgents(false);
     setSource(undefined);
     setExternal(undefined);
     setReviewer("");
@@ -520,14 +521,26 @@ function App() {
       const diff = await invoke<Preview>("changes", { id });
       setPatch(diff);
     });
-  const allowAgents = useRef<HTMLInputElement>(null);
+  const [stopRun, setStopRun] = useState("");
+  const [allowAgents, setAllowAgents] = useState(false);
+  const helperFields = useRef<HTMLFormElement>(null);
   const run = () =>
     perform(async () => {
+      const form = helperFields.current;
+      if (allowAgents && !form?.reportValidity()) return;
+      const values = form && new FormData(form);
       await invoke("run_task", {
         id,
         prompt: pending,
         action: actionId(),
-        allowAgents: isClaude && !!allowAgents.current?.checked,
+        allowAgents,
+        agentLimits:
+          allowAgents && values
+            ? {
+                helpers: Number(values.get("helpers")),
+                tokens: Number(values.get("tokens")),
+              }
+            : null,
       });
       drafts.current.delete(id);
       setDraft("");
@@ -996,6 +1009,18 @@ function App() {
                       <IconRefresh />
                       Recheck
                     </button>
+                    {task.status === "Detached" && task.detached_run && (
+                      <button
+                        className="btn red"
+                        disabled={busy}
+                        onClick={() => {
+                          setStopRun(task.detached_run!);
+                          open("Force stop detached run?");
+                        }}
+                      >
+                        Force stop
+                      </button>
+                    )}
                   </div>
                 )}
                 {task.status === "Interrupted" && (
@@ -1037,6 +1062,11 @@ function App() {
                         ? "Allow this file change once?"
                         : "Allow this command once?"}
                     </b>
+                    {req.agent && (
+                      <p>
+                        Subagent · <strong>{req.agent}</strong>
+                      </p>
+                    )}
                     <pre className="command">{req.command}</pre>
                     <p>{req.reason}</p>
                     <p className="small">
@@ -1978,15 +2008,57 @@ function App() {
                 </p>
               )}
               <pre className="command">{pending}</pre>
-              {isClaude && (
-                <label className="small">
-                  <input ref={allowAgents} type="checkbox" /> Allow Claude
-                  subagents for this turn
-                  <p>
-                    Subagents share this task’s workspace and can use extra
-                    tokens. They do not take separate Cadence slots.
+              <label className="small allowHelpers">
+                <input
+                  type="checkbox"
+                  checked={allowAgents}
+                  onChange={(e) => setAllowAgents(e.target.checked)}
+                />{" "}
+                Allow {provider} subagents for this turn
+              </label>
+              {allowAgents && (
+                <>
+                  <form
+                    className="line helperLimits"
+                    ref={helperFields}
+                    onSubmit={(e) => e.preventDefault()}
+                  >
+                    <label className="small grow">
+                      Max helpers
+                      <input
+                        className="form-control"
+                        type="number"
+                        min={1}
+                        max={8}
+                        name="helpers"
+                        defaultValue={2}
+                        required
+                      />
+                    </label>
+                    <label className="small grow">
+                      Turn token limit
+                      <input
+                        className="form-control"
+                        type="number"
+                        min={1}
+                        max={10000000}
+                        name="tokens"
+                        defaultValue={100000}
+                        required
+                      />
+                    </label>
+                  </form>
+                  <p className="small">
+                    Helpers share this workspace and slot. The token budget
+                    includes the lead. Cadence stops on reported limits, so
+                    usage can overshoot.
+                    {data.meters?.[id]?.limit_cents
+                      ? " Task spending limit $" +
+                        (data.meters[id].limit_cents! / 100).toFixed(2) +
+                        "."
+                      : " Set a dollar limit in Task usage."}
                   </p>
-                </label>
+                </>
               )}
               <p className={task.mode === "dangerous" ? "red" : ""}>
                 {modeDetails(task.mode, isClaude)}{" "}
@@ -2015,6 +2087,36 @@ function App() {
                   Send to {provider}
                 </button>
               )}
+            </>
+          )}
+          {modal === "Force stop detached run?" && task && (
+            <>
+              <p>
+                This will immediately end the disconnected process group for{" "}
+                <strong>{task.title}</strong>. Partial changes may remain in the
+                workspace.
+              </p>
+              <p>
+                Cadence checks ownership again and keeps the task locked until
+                every process in the group exits.
+              </p>
+              <div className="actions">
+                <button className="btn" onClick={close} disabled={busy}>
+                  Cancel
+                </button>
+                <button
+                  className="btn red"
+                  disabled={busy || task.detached_run !== stopRun}
+                  onClick={() =>
+                    perform(async () => {
+                      await invoke("force_stop", { id, run: stopRun });
+                      close();
+                    })
+                  }
+                >
+                  Force stop run
+                </button>
+              </div>
             </>
           )}
           {modal === "Clear conversation?" && (

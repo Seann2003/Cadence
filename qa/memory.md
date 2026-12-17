@@ -115,3 +115,20 @@ The UI check uses local Chrome, Playwright (available via `NODE_PATH` if externa
 and esbuild from the development install. Synthetic data exercises scrolling,
 selection, resizing, expanding activities and switching views. It measures
 mounted DOM rows. Native WebKit memory still needs the release comparison.
+
+## Cadence-only native workload
+
+Run `python3 -B qa/resources.py` from the project root in a logged-in Mac session. The script packages the release-mode lifecycle harness with the compiled frontend under a temporary application identifier. It uses a hidden WebKit window, a disposable database and a Python provider fixture. The sampler runs outside the app and reads only processes attributed to that app. Incomplete readings are discarded and the stationary sample is retried up to twice.
+
+On December 17, 2026 two runs on Apple Silicon each kept the same pending approval across 100 conversation switches. Both rendered ten pages of a 600-message transcript with 60 messages per page and retrieved the background result. Each of ten stop cycles verified that the process group disappeared and the occupied slot count returned to zero.
+
+Combined memory in MiB, using the median of three readings at each checkpoint
+
+| Build | 2 stops | 5 stops | 10 stops | After 60 seconds idle |
+| --- | ---: | ---: | ---: | ---: |
+| Before steering integration | 130.1 | 139.4 | 153.5 | 151.3 |
+| With steering and shared asset generation | 126.5 | 135.4 | 154.9 | 158.4 |
+
+At the final checkpoint the app measured 33.2 and 33.5 MiB respectively. Its four helpers measured 118.4 and 125.2 MiB. The combined measurement accounts for shared pages. Neither run had surviving providers or tools. Memory rose mostly in the helpers across both runs. A longer test would be needed to tell whether it levels off. These runs exclude live models and other apps.
+
+Earlier attempts included an incomplete footprint and startup timeouts. A later reproduction showed WebKit parsing HTML as JavaScript. The lifecycle binary was missing the compiled script that the desktop binary contained. Generating the Tauri context once in the build script lets both targets embed the same completed assets. Both binaries then contained all 12 assets and the lifecycle and resource checks passed.

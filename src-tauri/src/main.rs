@@ -767,7 +767,7 @@ fn review_prompt(prompt: &str, patch: &str) -> String {
 #[derive(Default)]
 struct RunOptions {
     setup_only: bool,
-    allow_agents: bool,
+    agent_limits: Option<agents::Limits>,
 }
 
 #[tauri::command]
@@ -781,6 +781,7 @@ fn run_task(
     reviewer: Option<ReviewRequest>,
     setup_only: Option<bool>,
     allow_agents: Option<bool>,
+    agent_limits: Option<agents::Limits>,
 ) -> Result<()> {
     submit_run(
         state.inner(),
@@ -801,7 +802,11 @@ fn run_task(
         reviewer,
         Some(RunOptions {
             setup_only: setup_only.unwrap_or_default(),
-            allow_agents: allow_agents.unwrap_or_default(),
+            agent_limits: if allow_agents.unwrap_or_default() {
+                Some(agent_limits.unwrap_or_default())
+            } else {
+                None
+            },
         }),
     )
 }
@@ -817,7 +822,7 @@ fn submit_run(
 ) -> Result<()> {
     let RunOptions {
         setup_only,
-        allow_agents,
+        agent_limits,
     } = options.unwrap_or_default();
     let review = reviewer.is_some();
     if prompt.trim().is_empty() || prompt.len() > 64000 || Uuid::parse_str(&action).is_err() {
@@ -838,8 +843,11 @@ fn submit_run(
     let recipient = review_recipient(&task, reviewer.as_ref(), expected.as_ref())?;
     let review_key = reviewer.map(|r| r.key);
     let is_claude = recipient == "claude";
-    if allow_agents && (!is_claude || setup_only || review) {
-        return Err("Only Claude builder turns can enable Claude subagents.".into());
+    if let Some(limits) = agent_limits {
+        if setup_only || review {
+            return Err("Only builder turns can use subagents.".into());
+        }
+        limits.validate()?;
     }
     let binary = state.binary(&recipient);
     if !setup_only {
@@ -910,6 +918,7 @@ fn submit_run(
             db: &s.db,
             live: &s.live,
             id: &id,
+            limits: agent_limits,
             notify: &notify,
             review,
         };
@@ -967,7 +976,7 @@ fn submit_run(
                 return Ok("Stopped");
             }
             let result = if is_claude {
-                claude::run(&session, &binary, &cwd, &goal, rx, allow_agents).await
+                claude::run(&session, &binary, &cwd, &goal, rx).await
             } else {
                 session.run(&binary, &cwd, &goal, rx).await
             };
@@ -1039,7 +1048,7 @@ fn tray_action(app: &AppHandle, action: &str) {
 }
 
 fn main() {
-    let context = tauri::generate_context!();
+    let context = tauri::tauri_build_context!();
     #[cfg(test)]
     let context = lifecycle_qa::context(context);
     tauri::Builder::default()
@@ -1102,6 +1111,7 @@ fn main() {
             save_policy,
             task_mode,
             recheck,
+            recovery::force_stop,
             history,
             select_project,
             add_project,
