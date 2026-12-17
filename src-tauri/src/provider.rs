@@ -114,8 +114,17 @@ pub struct Live {
     pub tx: mpsc::UnboundedSender<Input>,
     pub requests: Vec<Approval>,
     pub steer_key: Option<String>,
+    pub progress: crate::progress::Progress,
 }
 impl Live {
+    pub fn new(tx: mpsc::UnboundedSender<Input>) -> Self {
+        Self {
+            tx,
+            requests: vec![],
+            steer_key: None,
+            progress: Default::default(),
+        }
+    }
     pub fn answer(&mut self, key: &str, allow: bool) -> Result<()> {
         let i = self
             .requests
@@ -457,6 +466,7 @@ impl Session<'_> {
         Ok(())
     }
     pub fn message(&self, role: &str, s: &str) -> Result<()> {
+        self.observe_message(role);
         self.db(|db| db.msg(self.id, role, s))?;
         (self.notify)();
         Ok(())
@@ -825,6 +835,11 @@ impl Session<'_> {
                 continue;
             }
             match method {
+                "item/agentMessage/delta" => {
+                    if let Some(text) = p["delta"].as_str() {
+                        self.delta(text);
+                    }
+                }
                 "item/completed" => {
                     let item = &p["item"];
                     if !seen.insert(item["id"].as_str().ok_or("Missing item id")?.to_owned()) {
@@ -997,14 +1012,7 @@ mod tests {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qa/codex_fixture.py");
         let test = |id: &'static str| {
             let (tx, rx) = mpsc::unbounded_channel();
-            live.lock().unwrap().insert(
-                id.into(),
-                Live {
-                    tx,
-                    requests: vec![],
-                    steer_key: None,
-                },
-            );
+            live.lock().unwrap().insert(id.into(), Live::new(tx));
             db.lock()
                 .unwrap()
                 .prepare(id, "repo", "abc", id, 100)

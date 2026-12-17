@@ -63,6 +63,11 @@ init = dict(type="system", subtype="init", claude_code_version="2.1.346", cwd=os
 send(**init)
 if goal in ("steer", "deferred"):
     assert "--replay-user-messages" in sys.argv
+    assert "--include-partial-messages" in sys.argv
+    for parent, kind in [("child", "text_delta"), (None, "thinking_delta"), (None, "text_delta")]:
+        text = "Live progress " if not parent and kind == "text_delta" else "private "
+        send(type="stream_event", session_id=sid, parent_tool_use_id=parent,
+             event=dict(type="content_block_delta", delta=dict(type=kind, text=text)))
     steer = json.loads(input())
     assert steer["type"] == "user" and steer["session_id"] == sid
     assert steer["message"]["content"] == "check tests" or "Codex findings" in steer["message"]["content"]

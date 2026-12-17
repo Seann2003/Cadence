@@ -9,7 +9,7 @@ struct Case {
     source: String,
 }
 
-fn cases() -> Result<[Case; 6]> {
+fn cases() -> Result<[Case; 20]> {
     // The local exercises run on the static synthetic snippets before any
     // network access. Only the task and candidate cross this boundary.
     let out = Command::new("python3")
@@ -21,8 +21,11 @@ fn cases() -> Result<[Case; 6]> {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let cases: [Case; 6] = serde_json::from_slice(&out.stdout).map_err(err)?;
-    for (a, b) in [(0, 3), (1, 5), (2, 4)] {
+    let cases: [Case; 20] = serde_json::from_slice(&out.stdout).map_err(err)?;
+    for (a, b) in [(0, 3), (1, 5), (2, 4)]
+        .into_iter()
+        .chain((6..13).map(|i| (i, i + 7)))
+    {
         assert_eq!(cases[a].goal, cases[b].goal);
         let old = cases[a].source.lines();
         let new = cases[b].source.lines();
@@ -38,11 +41,22 @@ fn exercise_matched_candidates() {
 }
 
 #[tokio::test]
-#[ignore = "Billable. Requires CADENCE_LIVE_REVIEWS=6 and signed-in Codex."]
+#[ignore = "Billable. Requires explicit review count and signed-in provider."]
 async fn independent_reviews() -> Result<()> {
-    if std::env::var("CADENCE_LIVE_REVIEWS").as_deref() != Ok("6") {
-        return Err("Set CADENCE_LIVE_REVIEWS=6 to authorize six billable reviews.".into());
-    }
+    let count = match std::env::var("CADENCE_LIVE_REVIEWS").as_deref() {
+        Ok("6") => 6,
+        Ok("20") => 20,
+        _ => return Err("Set CADENCE_LIVE_REVIEWS to 6 or 20 to authorize paid reviews.".into()),
+    };
+    let (provider, model, effort, role) = match std::env::var("CADENCE_REVIEW_PROVIDER").as_deref()
+    {
+        Ok("claude") => ("claude", "haiku", None, "claude_reviewer"),
+        Ok("codex") | Err(std::env::VarError::NotPresent) => {
+            ("codex", "gpt-6-luna", Some("low"), "reviewer")
+        }
+        _ => return Err("Unknown review provider.".into()),
+    };
+    let budget = if count == 6 { 100_000 } else { 350_000 };
     // A partial run can resume with its previous reported spend, without
     // resubmitting completed reviews. No case is retried automatically.
     let (start_at, mut used) = match std::env::var("CADENCE_REVIEW_RESUME") {
@@ -58,7 +72,7 @@ async fn independent_reviews() -> Result<()> {
         }
         Err(e) => return Err(err(e)),
     };
-    if !(1..=6).contains(&start_at) || used < 0 {
+    if !(1..=count).contains(&start_at) || used < 0 {
         return Err("Invalid resume position or reported usage.".into());
     }
     let cases = cases()?;
@@ -66,15 +80,25 @@ async fn independent_reviews() -> Result<()> {
     let state = Arc::new(Desktop::open(dir.path().join("app"))?);
     let repo = projects::test_repository(dir.path());
     register(&state, &repo)?;
-    let binary = state.binary("codex")?;
-    provider::refresh_limits(&binary, &state.db).await?;
-    let catalog = models::parse("codex", &provider::models(&binary).await?)?;
+    let binary = state.binary(provider)?;
+    let raw = if provider == "claude" {
+        let raw = claude::models(&binary).await?;
+        let db = state.db.lock().unwrap();
+        let mut p = policy::current(&db, &repo)?;
+        p.claude_trusted = true;
+        policy::save(&db, &repo, &p, false)?;
+        raw
+    } else {
+        provider::refresh_limits(&binary, &state.db).await?;
+        provider::models(&binary).await?
+    };
+    let catalog = models::parse(provider, &raw)?;
     let choice = serde_json::from_value(json!({
-        "provider":"codex", "model":"gpt-6-luna", "effort":"low", "fast":false
+        "provider":provider, "model":model, "effort":effort, "fast":false
     }))
     .map_err(err)?;
-    for (index, case) in cases.into_iter().enumerate().skip(start_at - 1) {
-        if used >= 100_000 {
+    for (index, case) in cases.into_iter().take(count).enumerate().skip(start_at - 1) {
+        if used >= budget {
             return Err("Evaluation budget reached. No further turns.".into());
         }
         let id = prepare_task(
@@ -83,8 +107,8 @@ async fn independent_reviews() -> Result<()> {
                 repo: repo.clone(),
                 title: "Independent review".into(),
                 id: Uuid::new_v4().to_string(),
-                budget: 100_000 - used,
-                provider: "codex".into(),
+                budget: budget - used,
+                provider: provider.into(),
                 mode: Some("read-only".into()),
             },
         )?;
@@ -105,14 +129,14 @@ async fn independent_reviews() -> Result<()> {
             &prompt,
             Some(ReviewRequest {
                 key: preview.key.clone(),
-                provider: "codex".into(),
+                provider: provider.into(),
             }),
         )
         .await?;
         let elapsed = start.elapsed();
         let task = state.task(&id)?;
         let rows = state.db.lock().unwrap().messages(&id, None).map_err(err)?;
-        let reply = rows.iter().find(|m| m.role == "reviewer");
+        let reply = rows.iter().find(|m| m.role == role);
         println!(
             "Case {} | {} tokens | {elapsed:.2?} | {}",
             index + 1,

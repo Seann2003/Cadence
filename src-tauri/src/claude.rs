@@ -157,6 +157,7 @@ impl Mode {
                 "stream-json",
                 "--verbose",
                 "--replay-user-messages",
+                "--include-partial-messages",
                 "--disable-slash-commands",
                 "--safe-mode",
                 "--no-chrome",
@@ -706,6 +707,21 @@ impl Turn<'_> {
                 log.claude(session, &v)?;
             }
             match v["type"].as_str() {
+                Some("stream_event")
+                    if ready
+                        && v["session_id"] == self.id
+                        && v["parent_tool_use_id"].is_null()
+                        && v["agent_id"].is_null() =>
+                {
+                    let event = &v["event"];
+                    if event["type"] == "content_block_delta"
+                        && event["delta"]["type"] == "text_delta"
+                    {
+                        if let Some(text) = event["delta"]["text"].as_str() {
+                            session.delta(text);
+                        }
+                    }
+                }
                 Some("system") if v["subtype"] == "init" => {
                     if ready || v["session_id"] != self.id {
                         return Err("Unexpected Claude session.".into());
@@ -1064,14 +1080,7 @@ mod tests {
             .unwrap();
         let turn = |id: &'static str, goal: &'static str| {
             let (tx, rx) = mpsc::unbounded_channel();
-            live.lock().unwrap().insert(
-                id.into(),
-                Live {
-                    tx,
-                    requests: vec![],
-                    steer_key: None,
-                },
-            );
+            live.lock().unwrap().insert(id.into(), Live::new(tx));
             let s = Session {
                 db: &db,
                 live: &live,

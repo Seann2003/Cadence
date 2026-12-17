@@ -71,6 +71,23 @@ import { Usage } from "./Usage";
 import { Projects } from "./Projects";
 import { AgentActivity } from "./AgentActivity";
 import { TaskMessages, address } from "./TaskMessages";
+import {
+  WorkflowPicker,
+  GuideEditor,
+  BriefEditor,
+  Checks,
+  CheckResult,
+  Timings,
+} from "./WorkflowControls";
+import {
+  modes,
+  defaultMode,
+  emptyContext,
+  repairBrief,
+  type Evidence,
+  type Check,
+  type Engineering,
+} from "./engineering";
 import { Conversation } from "./Conversation";
 import { useInbox, InboxButtons, WorkspaceInbox, type Source } from "./Inbox";
 import { GitDock, Repository, type Tab } from "./Repository";
@@ -228,6 +245,14 @@ function App() {
   const here = data.tasks.filter((t) => t.repo === project);
   const task = here.find((t) => t.id === selected) ?? here[0];
   const id = task?.id;
+  const [preference, chooseMode] = useState<Engineering>();
+  const engineering = preference ?? defaultMode(draft);
+  const [sendingMode, setSendingMode] = useState<Engineering>("Build");
+  const [context, setContext] = useState(emptyContext);
+  const [evidence, setEvidence] = useState<Evidence>({});
+  const [repair, setRepair] = useState<Check>();
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const currentId = useRef(id);
   const info = task && usage(task);
   const quotas = data.quotas.filter((q) => q.reset * 1000 > Date.now());
   const warning =
@@ -301,6 +326,7 @@ function App() {
   }, [sidebar.enabled]);
   const close = () => {
     setAllowAgents(false);
+    setRepair(undefined);
     setSource(undefined);
     setExternal(undefined);
     setReviewer("");
@@ -416,12 +442,32 @@ function App() {
     return () => window.removeEventListener("keydown", keyboard);
   }, [modal, project, id, info?.warn, warning, busy, data.projects]);
   useLayoutEffect(() => {
+    currentId.current = id;
+    setRepair(undefined);
+    setContext(emptyContext);
+    setEvidence({});
+    const saved = localStorage.getItem("engineering:" + id);
+    chooseMode(modes.find((m) => m === saved));
     setDraft(drafts.current.get(id) ?? task?.draft ?? "");
     setPages([]);
     older(false);
     setMessages([]);
     setPatch(null);
   }, [id]);
+  useEffect(() => {
+    if (!id || active(task)) return;
+    let ignore = false;
+    invoke<Evidence>("task_evidence", { id })
+      .then((e) => {
+        if (!ignore) setEvidence(e);
+      })
+      .catch((e) => {
+        if (!ignore) fail(String(e));
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [id, task?.status, task?.last_message_id]);
   // Keep one page of bodies mounted. Numeric cursors let readers return to
   // newer pages without retaining the entire transcript in the webview.
   const before = pages.at(-1);
@@ -451,6 +497,17 @@ function App() {
     if (feed.current)
       feed.current.scrollTop = before ? 0 : feed.current.scrollHeight;
   }, [messages.at(-1)?.id, id, req && req.key, patch]);
+  const liveText = data.previews?.[id];
+  useLayoutEffect(() => {
+    const el = feed.current;
+    if (
+      el &&
+      liveText &&
+      !before &&
+      el.scrollHeight - el.scrollTop - el.clientHeight < 100
+    )
+      el.scrollTop = el.scrollHeight;
+  }, [liveText, before]);
   const rendered = messages.at(-1)?.id;
   useEffect(() => {
     if (
@@ -518,12 +575,35 @@ function App() {
     });
   const review = () =>
     perform(async () => {
-      const diff = await invoke<Preview>("changes", { id });
+      const [diff, proof] = await Promise.all([
+        invoke<Preview>("changes", { id }),
+        invoke<Evidence>("task_evidence", { id }),
+      ]);
+      if (currentId.current !== id) return;
+      setEvidence(proof);
       setPatch(diff);
     });
   const [stopRun, setStopRun] = useState("");
   const [allowAgents, setAllowAgents] = useState(false);
   const helperFields = useRef<HTMLFormElement>(null);
+  const prepare = (dialog: string, goal?: string) =>
+    perform(async () => {
+      const mode = preference ?? defaultMode(goal ?? "");
+      const ctx =
+        goal && mode === "Quick"
+          ? emptyContext
+          : await invoke<typeof emptyContext>("project_guide", { id });
+      if (currentId.current !== id) return;
+      setContext(ctx);
+      if (goal) {
+        if (goal === draft && editor.current?.value !== goal) return;
+        setSendingMode(mode);
+        setPending(goal);
+      }
+      open(dialog);
+    });
+  const prepareRun = (goal: string) =>
+    prepare("Run with " + provider + "?", goal);
   const run = () =>
     perform(async () => {
       const form = helperFields.current;
@@ -531,9 +611,12 @@ function App() {
       const values = form && new FormData(form);
       await invoke("run_task", {
         id,
-        prompt: pending,
+        prompt: promptRef.current?.value ?? pending,
+        operation: repair
+          ? { kind: "repair", key: repair.key, ticket: repair.ticket }
+          : undefined,
         action: actionId(),
-        allowAgents,
+        allowAgents: !repair && allowAgents,
         agentLimits:
           allowAgents && values
             ? {
@@ -542,8 +625,10 @@ function App() {
               }
             : null,
       });
-      drafts.current.delete(id);
-      setDraft("");
+      if (!repair && pending === draft) {
+        drafts.current.delete(id);
+        setDraft("");
+      }
       setPages([]);
       setPatch(null);
       close();
@@ -554,8 +639,7 @@ function App() {
       setExpectedTurn(steerKey);
       open("Steer " + provider + "?");
     } else if (canSend && draft.trim()) {
-      setPending(draft.trim());
-      open("Run with " + provider + "?");
+      prepareRun(draft);
     }
   };
   const editDraft = useCallback(
@@ -920,6 +1004,28 @@ function App() {
                   applying.
                 </div>
               )}
+              {evidence.last && (
+                <CheckResult
+                  receipt={evidence.last}
+                  patchKey={patch.key}
+                  repair={
+                    canSend &&
+                    !busy &&
+                    task.mode !== "read-only" &&
+                    !patch.blocked &&
+                    patch.patch
+                      ? () => {
+                          const receipt = evidence.last!;
+                          setRepair(receipt);
+                          setPending(
+                            repairBrief(evidence.goal || task.title, receipt),
+                          );
+                          open("Run with " + provider + "?");
+                        }
+                      : undefined
+                  }
+                />
+              )}
               <div className="reviewActions">
                 <button className="btn" onClick={() => setPatch(null)}>
                   Back to task
@@ -928,6 +1034,14 @@ function App() {
                   <>
                     <button
                       className="btn push"
+                      disabled={busy || active(task) || locked}
+                      onClick={() => prepare("Run checks")}
+                    >
+                      <IconCheck />
+                      {evidence.last?.repair ? "Recheck repair" : "Run checks"}
+                    </button>
+                    <button
+                      className="btn"
                       disabled={
                         busy ||
                         active(task) ||
@@ -987,6 +1101,11 @@ function App() {
                   </div>
                 )}
                 <Conversation messages={messages} useDraft={appendUpdate} />
+                {!before && active(task) && liveText && (
+                  <div className="liveAnswer" aria-label="Live response">
+                    {liveText}
+                  </div>
+                )}
                 {before && (
                   <button className="btn" onClick={() => setPages([])}>
                     Back to latest
@@ -1035,10 +1154,9 @@ function App() {
                         className="btn"
                         disabled={!canSend || busy}
                         onClick={() => {
-                          setPending(
+                          prepareRun(
                             "Check the current workspace and continue the interrupted task from the saved session. Avoid repeating completed work.",
                           );
-                          open("Run with " + provider + "?");
                         }}
                       >
                         Resume session
@@ -1092,12 +1210,14 @@ function App() {
                     </div>
                   </div>
                 )}
-                {!task.local && task.status === "Finished" && (
-                  <button className="btn primary" onClick={review}>
-                    <IconGitCompare />
-                    Review changes
-                  </button>
-                )}
+                {!task.local &&
+                  (task.status === "Finished" ||
+                    (!active(task) && !!evidence.last)) && (
+                    <button className="btn primary" onClick={review}>
+                      <IconGitCompare />
+                      Review changes
+                    </button>
+                  )}
               </div>
             </div>
             <div className="composer">
@@ -1234,6 +1354,13 @@ function App() {
                   </div>
                 </div>
                 <div className="foot">
+                  <WorkflowPicker
+                    mode={engineering}
+                    choose={(m) => {
+                      chooseMode(m);
+                      localStorage.setItem("engineering:" + id, m);
+                    }}
+                  />
                   {task.local ? (
                     <>
                       <IconFolder />
@@ -1467,6 +1594,45 @@ function App() {
               </button>
             </form>
           )}
+          {modal === "Project guide" && (
+            <GuideEditor
+              busy={busy}
+              context={context}
+              save={(guide) =>
+                perform(async () => {
+                  await invoke("project_guide", { id, guide });
+                  setEvidence(await invoke<Evidence>("task_evidence", { id }));
+                  close();
+                })
+              }
+            />
+          )}
+          {modal === "Run checks" && patch && (
+            <Checks
+              guide={context.guide}
+              receipt={evidence.last}
+              patchKey={patch.key}
+              busy={busy}
+              submit={(script) =>
+                perform(async () => {
+                  await invoke("run_task", {
+                    id,
+                    action: actionId(),
+                    prompt: "Local checks",
+                    operation: {
+                      kind: "check",
+                      script,
+                      key: patch.key,
+                      approved: true,
+                    },
+                  });
+                  setPages([]);
+                  setPatch(null);
+                  close();
+                })
+              }
+            />
+          )}
           {modal === "Apply locally?" && patch && (
             <>
               <p>
@@ -1475,6 +1641,12 @@ function App() {
                 original checkout. Nothing is pushed.
               </p>
               <p>Commit message · {task.title}</p>
+              <p>
+                Local checks ·{" "}
+                {evidence.last?.key === patch.key
+                  ? evidence.last.status
+                  : "No current result"}
+              </p>
               <button
                 className="btn primary"
                 disabled={busy}
@@ -1549,11 +1721,11 @@ function App() {
               )}
               <label>
                 Review goal
-                <input
+                <textarea
                   name="goal"
-                  className="form-control"
+                  className="reviewGoal"
                   required
-                  defaultValue={task.title}
+                  defaultValue={evidence.goal || task.title}
                 />
               </label>
               {receiverNeedsTrust ? (
@@ -1595,6 +1767,10 @@ function App() {
               <button onClick={projectSettings}>
                 <IconSettings />
                 Project settings
+              </button>
+              <button disabled={busy} onClick={() => prepare("Project guide")}>
+                <IconGitBranch />
+                Project guide
               </button>
               <button onClick={() => open("Task usage")}>
                 <IconGauge />
@@ -1879,6 +2055,7 @@ function App() {
           {modal === "Task usage" && task && (
             <>
               <p>{task.title}</p>
+              <Timings timing={evidence.timing} />
               <Meter task={task} />
               <p>
                 {fmt(task.tokens)} tokens reported
@@ -2007,16 +2184,42 @@ function App() {
                   in Task messages.
                 </p>
               )}
-              <pre className="command">{pending}</pre>
-              <label className="small allowHelpers">
-                <input
-                  type="checkbox"
-                  checked={allowAgents}
-                  onChange={(e) => setAllowAgents(e.target.checked)}
-                />{" "}
-                Allow {provider} subagents for this turn
-              </label>
-              {allowAgents && (
+              {repair ? (
+                <div className="engineering">
+                  <p>
+                    One repair for this failed check. Review the diagnostic
+                    before sharing it. Approve a new check after the patch
+                    changes.
+                  </p>
+                  <label>
+                    Prompt to send
+                    <textarea
+                      ref={promptRef}
+                      rows={10}
+                      defaultValue={pending}
+                    />
+                  </label>
+                </div>
+              ) : (
+                <BriefEditor
+                  mode={sendingMode}
+                  goal={pending}
+                  context={context}
+                  readOnly={task.mode === "read-only"}
+                  form={promptRef}
+                />
+              )}
+              {!repair && (
+                <label className="small allowHelpers">
+                  <input
+                    type="checkbox"
+                    checked={allowAgents}
+                    onChange={(e) => setAllowAgents(e.target.checked)}
+                  />{" "}
+                  Allow {provider} subagents for this turn
+                </label>
+              )}
+              {!repair && allowAgents && (
                 <>
                   <form
                     className="line helperLimits"
