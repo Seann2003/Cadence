@@ -37,9 +37,14 @@ assert request["method"] in ("thread/start", "thread/resume", "thread/fork")
 opts=request["params"]
 readonly = opts["sandbox"]=="read-only"
 review = opts.get("ephemeral", False)
-assert readonly == restricted
-if readonly:
+auto = opts["sandbox"]=="workspace-write" and opts["approvalPolicy"]=="never"
+dangerous = opts["sandbox"]=="danger-full-access"
+assert (readonly or auto) == restricted
+assert not review or readonly
+if restricted:
     assert opts["config"] == {"mcp_servers": {"helper": {"enabled": False}}}
+    assert opts["approvalPolicy"]=="never"
+elif dangerous:
     assert opts["approvalPolicy"]=="never"
 else:
     assert not review and opts["approvalPolicy"]=="on-request" and opts["sandbox"]=="workspace-write"
@@ -54,9 +59,9 @@ if request["method"] == "thread/resume":
 if request["method"] == "thread/fork":
     assert not review and opts["threadId"] == "external" and opts["excludeTurns"]
 send(id=3, result={**opts, "thread": {"id": thread, "forkedFromId": opts.get("threadId")}, "sandbox": {
-    "type": "readOnly" if readonly else "workspaceWrite", "networkAccess": False, "writableRoots": []}})
+    "type": "readOnly" if readonly else "dangerFullAccess" if dangerous else "workspaceWrite", "networkAccess": False, "writableRoots": []}})
 send(method="account/rateLimits/updated",params={"rateLimits":{"primary":{"usedPercent":91,"resetsAt":int(time.time())+3600}}})
-if readonly:
+if restricted:
     assert receive("mcpServerStatus/list")["threadId"] == thread
     send(id=6, result={"data": [{"name": "helper", "runtimeStatus": "disabled"}]})
 turn = receive("turn/start")
@@ -75,7 +80,12 @@ send(id=8,method="item/commandExecution/requestApproval",params={
 # Interleave a partial frame and the answer on a different pipe.
 print('{"method":"thread/tokenUsage/updated",',end="",flush=True)
 answer = json.loads(input())
-assert answer == {"id":8, "result":{"decision":goal}}
+if goal in ("auto", "dangerous"):
+    assert (auto if goal == "auto" else dangerous)
+    goal_decision = "decline"
+else:
+    goal_decision = goal
+assert answer == {"id":8, "result":{"decision":goal_decision}}
 print('"params":'+json.dumps({**base,"tokenUsage":{"total":{"totalTokens":10}}})+'}',flush=True)
 for n in [10,15]:
     send(method="thread/tokenUsage/updated",params={**base,"tokenUsage":{"total":{"totalTokens":n}}})

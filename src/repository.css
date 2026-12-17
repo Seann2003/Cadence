@@ -1,0 +1,219 @@
+.gitDock {
+  border-top: 1px solid var(--line);
+  padding: 6px 10px;
+  flex: none;
+}
+.gitDock button {
+  justify-content: flex-start;
+  color: var(--sub);
+  padding: 6px 8px;
+  font-size: 13px;
+  text-align: left;
+}
+.gitDock button:hover {
+  color: var(--ink);
+}
+.gitDock > button {
+  width: 100%;
+}
+.gitStats {
+  font: 12px var(--code);
+  gap: 6px;
+  flex: none;
+}
+dialog.modal-content:has(.repository) {
+  width: 910px;
+  height: min(760px, 91vh);
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.repository,
+.repoBody,
+.gitConfirm {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 11px;
+  font-size: 14px;
+}
+.repository {
+  flex: 1;
+}
+.repoBody,
+.gitConfirm {
+  overflow: auto;
+  padding: 3px 4px 12px;
+  overflow-wrap: anywhere;
+}
+.repoBody[hidden] {
+  display: none;
+}
+.repository .line {
+  flex: none;
+}
+.repository .wrap {
+  flex-wrap: wrap;
+}
+.repository button[aria-pressed] {
+  padding: 7px 10px;
+  white-space: nowrap;
+}
+.repoTabs {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.repoTitle {
+  font-size: 14px;
+  color: var(--sub);
+}
+.repository .repoRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 10px 6px;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.repoRow small {
+  display: block;
+  margin-top: 4px;
+}
+.repository h3,
+.repository p {
+  margin: 0;
+}
+.repository .code {
+  min-height: 170px;
+  height: clamp(170px, 90vh - 450px, 390px);
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.repository select {
+  width: auto;
+  max-width: 50%;
+  margin: 0;
+}
+.repository input,
+.repository textarea {
+  font-size: 14px;
+  margin: 0;
+  flex: none;
+}
+.repository input.grow {
+  flex: 1;
+}
+.repository .choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.repository input[type="checkbox"] {
+  width: auto;
+}
+.repository label input,
+.repository label textarea {
+  margin-top: 6px;
+}
+.repository summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.repository pre,
+.gitText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  user-select: text;
+}
+.gitConfirm pre {
+  max-height: 45vh;
+  overflow: auto;
+  background: var(--paper);
+  padding: 12px;
+}
+.repository .btn {
+  align-self: flex-start;
+}
+@media (max-height: 640px) {
+  .gitDock {
+    padding-block: 2px;
+  }
+  .gitDock button {
+    padding-block: 4px;
+  }
+}
+.repository .repoTitle select {
+  margin-left: auto;
+}
+.repository .repoBody > .btn {
+  flex: none;
+}
+.repository .repoBody > .code {
+  flex: 1 0 170px;
+}
+.repository .repoBody {
+  flex: 1;
+}
+.repository .code .newline {
+  color: var(--green, #84dc93);
+}
+.repository .code .removed {
+  color: var(--red, #fc9ca6);
+}
+.inboxButtons {
+  border-top: 1px solid var(--line);
+  padding: 5px 10px;
+}
+.inboxButtons button {
+  width: 100%;
+  justify-content: flex-start;
+  font-size: 13px;
+  color: var(--sub);
+  padding: 6px 8px;
+}
+.inboxButtons .mono {
+  font-size: 12px;
+}
+.inboxGroup {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.inboxGroup > .line {
+  color: var(--sub);
+  padding: 6px;
+}
+.inboxSignals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  max-width: 40%;
+  font-size: 12px;
+  text-transform: capitalize;
+}
+.inboxGroup .btn {
+  justify-self: start;
+}
+.repository .repoTabs select {
+  max-width: 32%;
+}
+.repository .repoTabs input {
+  min-width: 125px;
+}
+@media (max-height: 640px) {
+  .inboxButtons {
+    padding-block: 1px;
+  }
+  .inboxButtons button {
+    padding-block: 3px;
+  }
+}

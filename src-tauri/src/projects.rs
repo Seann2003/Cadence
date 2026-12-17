@@ -5,7 +5,7 @@ use crate::{
 use std::{fs, path::Path};
 use tauri::Url;
 
-fn remote(source: &str, input: &str) -> Result<String> {
+pub(crate) fn remote(source: &str, input: &str) -> Result<String> {
     let invalid =
         "Use an HTTPS or SSH Git URL without passwords, tokens, query strings or fragments.";
     if input.is_empty()
@@ -206,6 +206,84 @@ mod tests {
         assert!(local_stamp(&path).is_err());
         assert!(local_stamp(&test_repository(dir.path())).unwrap().is_none());
     }
+
+    #[test]
+    fn clone_https_fixture() {
+        clone_check(false);
+    }
+
+    #[test]
+    #[ignore = "contacts the public Cadence repository on GitHub"]
+    fn clone_public_github() {
+        clone_check(true);
+    }
+
+    fn clone_check(live: bool) {
+        // Isolate Git configuration without mutating HOME in parallel tests.
+        let Ok(port) = std::env::var("CADENCE_CLONE_TEST_PORT") else {
+            let output = std::process::Command::new("/usr/bin/python3")
+                .arg("-I")
+                .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../qa/clone.py"))
+                .arg(std::env::current_exe().unwrap())
+                .arg(std::thread::current().name().unwrap())
+                .arg(if live { "live" } else { "local" })
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("Cloned https://"),
+                "{}{}",
+                stdout,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            print!("{stdout}");
+            return;
+        };
+        let port = port.parse::<u16>().unwrap();
+        assert_eq!(port == 0, live);
+        let url = format!("https://127.0.0.1:{port}/fixture.git");
+        let (source, input, origin) = if live {
+            (
+                "github",
+                "Seann2003/Cadence",
+                "https://github.com/Seann2003/Cadence.git",
+            )
+        } else {
+            ("url", url.as_str(), url.as_str())
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path();
+        let repo = create(parent, "My Clone", source, input).unwrap();
+        let path = Path::new(&repo);
+        assert_eq!(path, parent.join("My Clone").canonicalize().unwrap());
+        assert_eq!(git(path, &["remote", "get-url", "origin"]).unwrap(), origin);
+        assert_eq!(git(path, &["status", "--porcelain"]).unwrap(), "");
+        let readme = fs::read_to_string(path.join("README.md")).unwrap();
+        assert!(readme.contains("Cadence"));
+        assert_eq!(local_stamp(&repo).unwrap(), None);
+        let state = crate::Desktop::open(parent.join("app")).unwrap();
+        crate::register(&state, &repo).unwrap();
+        assert_eq!(
+            state.db.lock().unwrap().setting("selected").unwrap(),
+            Some(repo.clone())
+        );
+        let head = crate::workspace::head(&repo).unwrap();
+        crate::workspace::create(&repo, &state.trees.join("test"), "test", &head).unwrap();
+
+        assert!(create(parent, "My Clone", source, input).is_err());
+        assert_eq!(fs::read_to_string(path.join("README.md")).unwrap(), readme);
+        if !live {
+            let missing = format!("https://127.0.0.1:{port}/missing.git");
+            let error = create(parent, "Missing", "url", &missing).unwrap_err();
+            assert!(parent.join("Missing").is_dir());
+            assert!(
+                error.contains("Check ") && error.contains("Missing"),
+                "{error}"
+            );
+        }
+        println!("Cloned {origin} at {head}, registered project and created task worktree");
+    }
+
     #[test]
     fn remote_sources_are_explicit_and_constrained() {
         assert_eq!(
@@ -218,7 +296,7 @@ mod tests {
         );
         assert!(remote("url", "https://example.org/org/repo").is_ok());
         for s in [
-            "–config",
+            "--config",
             "file:///etc",
             "ext::command",
             "https://key@host/r",
@@ -226,8 +304,11 @@ mod tests {
             "ssh://-flag/x",
             "git@host:org/ repo",
         ] {
-            assert!(remote("url", s).is_err(), "{s}")
+            assert!(remote("url", s).is_err(), "{s}");
         }
-        assert!(remote("github", "org/../repo").is_err())
+        assert!(remote("github", "org/../repo").is_err());
+        let dir = tempfile::tempdir().unwrap();
+        assert!(create(dir.path(), "Invalid", "url", "").is_err());
+        assert!(!dir.path().join("Invalid").exists());
     }
 }

@@ -11,7 +11,6 @@ import {
 import { contextPercent, spendLabel } from "./Metering";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  active,
   quotaWindow,
   providerName,
   resetIn,
@@ -98,9 +97,7 @@ export function Usage({
   const highest = current.length
     ? Math.max(...current.map((q) => q.used))
     : null;
-  const running = data.tasks.filter(
-    (t) => active(t) && t.status !== "Queued",
-  ).length;
+  const { used, detached, uncertain } = data.slots;
   const queued = data.tasks.filter((t) => t.status === "Queued").length;
   const display = (pct: number) => (left ? Math.max(0, 100 - pct) : pct) + "%";
   const label = left ? "Left" : "Used";
@@ -171,9 +168,9 @@ export function Usage({
           {provider === "claude" ? <IconBrandClaude /> : <IconBrandOpenai />}
           {highest === null ? "—" : display(highest)}
         </span>
-        {running + queued > 0 && (
+        {used + queued > 0 && (
           <i
-            aria-label={running + " running, " + queued + " queued"}
+            aria-label={used + " slots in use, " + queued + " queued"}
             className="dot"
           />
         )}
@@ -304,10 +301,15 @@ export function Usage({
               aria-label="Parallel tasks"
             >
               <i className="dot" />
-              {running} / {data.concurrency} running
+              {used} / {data.concurrency} slots in use
               <span className="push">{queued} queued</span>
               <IconAdjustments />
             </button>
+            {detached + uncertain > 0 && (
+              <p className="amber">
+                {detached} detached · {uncertain} awaiting verification
+              </p>
+            )}
           </section>
         </div>
       )}

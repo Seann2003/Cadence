@@ -30,15 +30,23 @@ use uuid::Uuid;
 pub const VERSION: &str = "2.1.346";
 const SHA: &str = "65f4f3b6c732e4207d2aec33a56242f7d56174de531c76ac7ac5af402dc62136";
 
-fn verified(path: &Path) -> bool {
-    let Ok(mut file) = fs::File::open(path) else {
-        return false;
-    };
-    let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher).is_ok() && format!("{:x}", hasher.finalize()) == SHA
+pub(crate) static GATE: crate::verification::Gate =
+    crate::verification::Gate::new("claude", SHA, VERSION);
+
+pub fn version(path: &Path) -> Option<String> {
+    GATE.version(path)
 }
 
+#[cfg(test)]
 pub fn discover() -> Result<PathBuf> {
+    search(false)
+}
+
+pub fn discover_checked() -> Result<PathBuf> {
+    search(true)
+}
+
+fn search(check_updates: bool) -> Result<PathBuf> {
     let mut paths = vec![];
     if let Some(home) = env::var_os("HOME") {
         paths.push(PathBuf::from(home).join(".local/bin/claude"));
@@ -54,39 +62,35 @@ pub fn discover() -> Result<PathBuf> {
         "/opt/homebrew/bin/claude".into(),
         "/usr/local/bin/claude".into(),
     ]);
-    let mut tried = HashSet::new();
-    for path in paths.into_iter().filter_map(|p| p.canonicalize().ok()) {
-        if tried.insert(path.clone()) && verified(&path) {
-            return Ok(path);
-        }
-    }
-    Err(if tried.is_empty() {
-        "Claude Code was not found. Install the native Claude Code CLI to use Claude."
-    } else {
-        "This Claude Code executable has not passed Cadence’s privacy check."
-    }
-    .into())
+    GATE.discover(
+        paths,
+        check_updates,
+        "Claude Code was not found. Install the native Claude Code CLI to use Claude.",
+    )
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Supervised,
+    Auto,
+    Dangerous,
     ReadOnly,
     Review,
 }
 
 impl Mode {
     fn permission(self) -> &'static str {
-        if self == Self::Supervised {
-            "default"
-        } else {
-            "dontAsk"
+        match self {
+            Self::Supervised | Self::Auto => "default",
+            Self::Dangerous => "bypassPermissions",
+            Self::Review | Self::ReadOnly => "dontAsk",
         }
     }
 
     fn tools(self) -> &'static [&'static str] {
         match self {
-            Self::Supervised => &["Edit", "Glob", "Grep", "Read", "Write"],
+            Self::Dangerous => &["Bash", "Edit", "Glob", "Grep", "Read", "Write"],
+            Self::Supervised | Self::Auto => &["Edit", "Glob", "Grep", "Read", "Write"],
             Self::ReadOnly => &["Glob", "Grep", "Read"],
             Self::Review => &[],
         }
@@ -95,7 +99,21 @@ impl Mode {
     fn command(self, binary: &Path, path: &Path, id: &str, resume: bool, fast: bool) -> Command {
         // Do not inherit custom endpoints, API keys, exporters or policy overrides.
         // --restricted also ignores user/project/local settings. Managed policy still applies.
+        let mut settings = json!({"disableAllHooks":true,"fastMode":fast});
         let mut cmd = Command::new(binary);
+        if self == Self::Dangerous {
+            // --restricted forbids bypass. Keep all settings sources and hooks disabled.
+            cmd.args([
+                "--setting-sources",
+                "",
+                "--dangerously-skip-permissions",
+                "--permission-prompts",
+                "none",
+            ]);
+        } else {
+            cmd.arg("--restricted");
+            settings["permissions"] = json!({"ask":["Edit","Write"]});
+        }
         cmd.env_clear();
         for key in ["HOME", "USER", "TMPDIR", "LANG", "SHELL"] {
             if let Some(value) = env::var_os(key) {
@@ -124,22 +142,21 @@ impl Mode {
                 "--verbose",
                 "--disable-slash-commands",
                 "--safe-mode",
-                "--restricted",
                 "--no-chrome",
                 "--strict-mcp-config",
                 "--settings",
-                &json!({"permissions":{"ask":["Edit","Write"]},"disableAllHooks":true,"fastMode":fast}).to_string(),
+                &settings.to_string(),
                 "--tools",
                 &self.tools().join(","),
             ]);
-        if self == Self::Supervised {
+        if matches!(self, Self::Supervised | Self::Auto) {
             cmd.args([
                 "--permission-mode",
                 "manual",
                 "--permission-prompt-tool",
                 "stdio",
             ]);
-        } else {
+        } else if self != Self::Dangerous {
             cmd.args([
                 "--permission-mode",
                 "dontAsk",
@@ -162,6 +179,7 @@ impl Mode {
 
     async fn initialize(
         self,
+        expected: &str,
         pid: u32,
         fast: bool,
         pipe: &mut ChildStdin,
@@ -181,7 +199,7 @@ impl Mode {
                 || res["request_id"] != "hello"
                 || res["subtype"] != "success"
                 || data["pid"] != pid
-                || data["claude_code_version"] != VERSION
+                || data["claude_code_version"] != expected
                 || data["analytics_disabled"] != true
                 || data["remote_control_auto_enable"] != false
                 || data["commands"] != json!([])
@@ -199,9 +217,9 @@ impl Mode {
         }
     }
 
-    fn check_init(self, v: &Value, path: &Path) -> Result<()> {
+    fn check_init(self, v: &Value, path: &Path, expected: &str) -> Result<()> {
         if v["cwd"].as_str() != path.to_str()
-            || v["claude_code_version"] != VERSION
+            || v["claude_code_version"] != expected
             || v["tools"] != json!(self.tools())
             || v["mcp_servers"] != json!([])
             || v["additional_directories"] != json!([])
@@ -219,9 +237,7 @@ impl Mode {
 
 // No project, conversation, tool or model request is needed for either probe.
 async fn probe(binary: &Path, limits: Option<&Mutex<Db>>) -> Result<Value> {
-    if !verified(binary) {
-        return Err("Claude Code changed. A fresh privacy check is required.".into());
-    }
+    let expected = GATE.checked_version(binary)?;
     let dir = tempfile::tempdir().map_err(err)?;
     let cwd = dir.path().canonicalize().map_err(err)?;
     let mut child = Mode::Review
@@ -233,7 +249,7 @@ async fn probe(binary: &Path, limits: Option<&Mutex<Db>>) -> Result<Value> {
     let mut reader = BufReader::new(child.stdout.take().unwrap());
     let request = async {
         let (owner, models) = Mode::Review
-            .initialize(pid, false, &mut pipe, &mut reader)
+            .initialize(&expected, pid, false, &mut pipe, &mut reader)
             .await?;
         let Some(db) = limits else { return Ok(models) };
         db.lock().unwrap().claude_account(&owner).map_err(err)?;
@@ -462,10 +478,8 @@ pub async fn run(
     goal: &str,
     rx: UnboundedReceiver<Input>,
 ) -> Result<&'static str> {
-    if !verified(binary) {
-        return Err("Claude Code changed. A fresh privacy check is required.".into());
-    }
-    run_verified(session, binary, path, goal, rx).await
+    let expected = GATE.checked_version(binary)?;
+    run_verified(session, binary, path, goal, rx, &expected).await
 }
 
 async fn run_verified(
@@ -474,11 +488,14 @@ async fn run_verified(
     path: &Path,
     goal: &str,
     rx: UnboundedReceiver<Input>,
+    expected: &str,
 ) -> Result<&'static str> {
     let task = session.db(|d| d.task(session.id))?;
     let mode = match (session.review, task.mode.as_str()) {
         (true, _) => Mode::Review,
         (false, "supervised") => Mode::Supervised,
+        (false, "auto") => Mode::Auto,
+        (false, "dangerous") => Mode::Dangerous,
         (false, "read-only") => Mode::ReadOnly,
         _ => return Err("Unsupported Claude permission mode.".into()),
     };
@@ -513,6 +530,7 @@ async fn run_verified(
             let pipe = child.stdin.take().unwrap();
             let reader = BufReader::new(child.stdout.take().unwrap());
             Turn {
+                expected,
                 mode,
                 session,
                 id: &id,
@@ -541,6 +559,7 @@ async fn run_verified(
 }
 
 struct Turn<'a> {
+    expected: &'a str,
     mode: Mode,
     session: &'a Session<'a>,
     id: &'a str,
@@ -560,7 +579,7 @@ impl Turn<'_> {
         let session = self.session;
         let (owner, _models) = tokio::select! {
             _=rx.recv()=>return Ok("Stopped"),
-            res=timeout(Duration::from_secs(60),self.mode.initialize(self.pid,self.fast,&mut pipe,&mut reader))=>res.map_err(|_|"Claude startup timed out.")??,
+            res=timeout(Duration::from_secs(60),self.mode.initialize(self.expected,self.pid,self.fast,&mut pipe,&mut reader))=>res.map_err(|_|"Claude startup timed out.")??,
         };
         session.db(|d| d.claude_account(&owner))?;
         write(&mut pipe,json!({"type":"user","message":{"role":"user","content":goal},"parent_tool_use_id":null,"session_id":self.id})).await?;
@@ -618,7 +637,7 @@ impl Turn<'_> {
                     if ready || v["session_id"] != self.id {
                         return Err("Unexpected Claude session.".into());
                     }
-                    self.mode.check_init(&v, self.path)?;
+                    self.mode.check_init(&v, self.path, self.expected)?;
                     if !session.review {
                         session.db(|d| {
                             d.0.execute(
@@ -637,8 +656,16 @@ impl Turn<'_> {
                     if !seen.insert(id.to_owned()) {
                         return Err("Duplicate Claude request.".into());
                     }
-                    if ready && self.mode == Mode::Supervised {
+                    if ready && matches!(self.mode, Mode::Supervised | Mode::Auto) {
                         if let Some(req) = approval(self.path, &v["request"]) {
+                            if self.mode == Mode::Auto {
+                                respond(&mut pipe, id, Some(&v["request"]["input"])).await?;
+                                session.message(
+                                    "activity",
+                                    "Claude · Automatically allowed a validated workspace edit",
+                                )?;
+                                continue;
+                            }
                             pending.insert(
                                 req.key.clone(),
                                 (id.to_owned(), v["request"]["input"].clone()),
@@ -747,6 +774,31 @@ impl Turn<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_explicit_bypass_enables_shell() {
+        let path = Path::new("/task");
+        for mode in [
+            Mode::Review,
+            Mode::ReadOnly,
+            Mode::Supervised,
+            Mode::Auto,
+            Mode::Dangerous,
+        ] {
+            let cmd = mode.command(path, path, "abc", false, false);
+            let has = |flag: &str| cmd.as_std().get_args().any(|v| v == flag);
+            let danger = mode == Mode::Dangerous;
+            assert_eq!(mode.tools().contains(&"Bash"), danger);
+            assert_eq!(has("--dangerously-skip-permissions"), danger);
+            assert_eq!(has("--restricted"), !danger);
+            assert_eq!(
+                has("--permission-prompt-tool"),
+                matches!(mode, Mode::Auto | Mode::Supervised)
+            );
+            assert_eq!(mode.permission() == "bypassPermissions", danger);
+        }
+        assert!(Mode::Review.tools().is_empty());
+    }
+
     use crate::provider::Live;
     use tokio::sync::mpsc;
 
@@ -848,7 +900,7 @@ mod tests {
         let db = Mutex::new(Db::open(Path::new(":memory:")).unwrap());
         let live = Mutex::new(HashMap::new());
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qa/claude_fixture.py");
-        assert!(!verified(&fixture));
+        assert!(GATE.checked_version(&fixture).is_err());
         {
             let d = db.lock().unwrap();
             d.0.execute("INSERT INTO projects VALUES('repo')", [])
@@ -910,7 +962,7 @@ mod tests {
                     }
                 };
                 let result = timeout(Duration::from_secs(10), async {
-                    tokio::join!(run_verified(&s, binary, path, goal, rx), answer)
+                    tokio::join!(run_verified(&s, binary, path, goal, rx, VERSION), answer)
                 })
                 .await
                 .unwrap();
@@ -950,7 +1002,22 @@ mod tests {
             )
             .unwrap();
         assert_eq!(turn("a", "resume").await.unwrap(), "Finished");
+        db.lock()
+            .unwrap()
+            .0
+            .execute(
+                "UPDATE tasks SET mode_override='dangerous' WHERE id='a'",
+                [],
+            )
+            .unwrap();
         assert_eq!(turn("a", "review").await.unwrap(), "Finished");
+        db.lock()
+            .unwrap()
+            .0
+            .execute("UPDATE tasks SET mode_override='auto' WHERE id='c'", [])
+            .unwrap();
+        assert_eq!(turn("c", "auto").await.unwrap(), "Finished");
+        assert!(live.lock().unwrap()["c"].requests.is_empty());
         assert_eq!(task("a").thread.unwrap(), first);
         assert_eq!(task("a").tokens, Some(57));
         assert_eq!(task("b").tokens, Some(19));

@@ -1,5 +1,9 @@
 mod claude;
 mod cleanup;
+mod dictation;
+mod git_panel;
+mod github;
+mod inbox;
 mod integration;
 #[cfg(test)]
 mod lifecycle_qa;
@@ -17,6 +21,7 @@ mod sessions;
 mod store;
 #[cfg(test)]
 mod stress_qa;
+mod verification;
 #[cfg(test)]
 mod verifier_qa;
 mod workspace;
@@ -36,20 +41,32 @@ use tauri::{
     menu::MenuBuilder, tray::TrayIconBuilder, AppHandle, Emitter, Manager, State,
     WebviewWindowBuilder,
 };
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{mpsc, Notify};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, String>;
 type Shared = Arc<Desktop>;
+// A missing result means the provider is still being checked.
+type Providers = HashMap<&'static str, Result<PathBuf>>;
+
+fn binary(paths: &Providers, provider: &str) -> Result<PathBuf> {
+    paths
+        .get(provider)
+        .cloned()
+        .unwrap_or_else(|| match provider {
+            "codex" => Err("Checking Codex locally…".into()),
+            "claude" => Err("Checking Claude Code locally…".into()),
+            _ => Err("Unknown provider.".into()),
+        })
+}
+
 struct Desktop {
     db: Mutex<Db>,
     trees: PathBuf,
-    cli: Result<PathBuf>,
-    claude: Result<PathBuf>,
+    providers: Mutex<Providers>,
     live: Mutex<HashMap<String, Live>>,
     catalog: Mutex<HashMap<String, Vec<models::Model>>>,
-    project_slots: scheduling::ProjectSlots,
-    slots: Mutex<(usize, Arc<Semaphore>)>,
+    slots_changed: Notify,
     integration: Mutex<()>,
     _lock: fs::File,
 }
@@ -68,24 +85,25 @@ impl Desktop {
         fs::create_dir_all(&trees).map_err(err)?;
         let db = Db::open(&dir.join("cadence.sqlite"))?;
         recovery::sweep(&db)?;
-        let limit = db
-            .setting("concurrency")
-            .map_err(err)?
-            .and_then(|v| v.parse::<usize>().ok())
-            .filter(|n| (1..=10).contains(n))
-            .unwrap_or(2);
         Ok(Self {
             db: Mutex::new(db),
             trees,
-            cli: provider::discover(),
-            claude: claude::discover(),
+            #[cfg(not(test))]
+            providers: Mutex::default(),
+            #[cfg(test)]
+            providers: Mutex::new(Providers::from([
+                ("codex", provider::discover()),
+                ("claude", claude::discover()),
+            ])),
             live: Mutex::new(HashMap::new()),
             catalog: Mutex::default(),
-            project_slots: Default::default(),
-            slots: Mutex::new((limit, Arc::new(Semaphore::new(limit)))),
+            slots_changed: Notify::new(),
             integration: Mutex::new(()),
             _lock: lock,
         })
+    }
+    fn binary(&self, provider: &str) -> Result<PathBuf> {
+        binary(&self.providers.lock().unwrap(), provider)
     }
     fn task(&self, id: &str) -> Result<Task> {
         self.db.lock().unwrap().task(id).map_err(err)
@@ -158,9 +176,46 @@ fn reopen(app: &AppHandle) {
         }
     }
 }
+// Hashing and offline controls can take seconds. Publish each result separately
+// so an update to one CLI does not delay tasks using the other.
+fn check_providers(app: &AppHandle) {
+    for (name, gate) in [("codex", &provider::GATE), ("claude", &claude::GATE)] {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                let state = app.state::<Shared>();
+                state.providers.lock().unwrap().remove(name);
+                state.catalog.lock().unwrap().remove(name);
+                refresh(&app);
+                let result = tauri::async_runtime::spawn_blocking(move || match name {
+                    "codex" => provider::discover_checked(),
+                    _ => claude::discover_checked(),
+                })
+                .await
+                .unwrap_or_else(|_| Err(format!("Could not check {name}.")));
+                state.providers.lock().unwrap().insert(name, result);
+                refresh(&app);
+                gate.recheck.notified().await;
+            }
+        });
+    }
+}
+
+#[tauri::command]
+fn verify_providers(state: State<Shared>) -> Result<()> {
+    if state.providers.lock().unwrap().len() != 2 {
+        return Err("A provider check is already running.".into());
+    }
+    provider::GATE.recheck.notify_one();
+    claude::GATE.recheck.notify_one();
+    Ok(())
+}
+
 #[tauri::command]
 fn snapshot(state: State<Shared>) -> Result<Value> {
     let db = state.db.lock().unwrap();
+    let slots = scheduling::slots(&db)?;
+    let concurrency = scheduling::limit(&db)?;
     let meters = meter::snapshot(&db).map_err(err)?;
     let tasks = db.for_list().map_err(err)?;
     let mut stmt =
@@ -188,9 +243,18 @@ fn snapshot(state: State<Shared>) -> Result<Value> {
     drop(db);
     let live = state.live.lock().unwrap();
     let approvals: HashMap<_, _> = live.iter().map(|(k, v)| (k, &v.requests)).collect();
-    Ok(
-        json!({"meters":meters,"local_projects":local_projects,"policies":policies,"claude":state.claude.as_ref().map(|_|claude::VERSION).ok(),"claude_error":state.claude.as_ref().err(),"resets":resets,"quotas":quotas,"selected":selected,"concurrency":state.slots.lock().unwrap().0,"tasks":tasks,"projects":projects,"provider":state.cli.as_ref().map(|_|provider::VERSION).ok(),"error":state.cli.as_ref().err(),"approvals":approvals}),
-    )
+    let paths = state.providers.lock().unwrap();
+    let codex = binary(&paths, "codex");
+    let claude = binary(&paths, "claude");
+    Ok(json!({
+        "meters": meters, "local_projects": local_projects, "policies": policies,
+        "claude": claude.as_deref().ok().and_then(claude::version),
+        "claude_error": claude.as_ref().err(),
+        "provider": codex.as_deref().ok().and_then(provider::version),
+        "error": codex.as_ref().err(), "checking": paths.len() != 2,
+        "resets": resets, "quotas": quotas, "selected": selected, "slots": slots,
+        "concurrency": concurrency, "tasks": tasks, "projects": projects, "approvals": approvals
+    }))
 }
 #[tauri::command]
 fn project_policy(state: State<Shared>, repo: String) -> Result<policy::Policy> {
@@ -206,7 +270,15 @@ fn save_policy(
     policy::save(&state.db.lock().unwrap(), &repo, &settings, approve_setup)
 }
 #[tauri::command]
-fn task_mode(state: State<Shared>, id: String, mode: Option<String>) -> Result<()> {
+fn task_mode(
+    state: State<Shared>,
+    id: String,
+    mode: Option<String>,
+    confirm_danger: Option<bool>,
+) -> Result<()> {
+    if mode.as_deref() == Some("dangerous") && confirm_danger != Some(true) {
+        return Err("Confirm that this task may run commands outside the workspace.".into());
+    }
     if let Some(mode) = &mode {
         policy::validate_mode(mode)?;
     }
@@ -218,7 +290,7 @@ fn task_mode(state: State<Shared>, id: String, mode: Option<String>) -> Result<(
 }
 #[tauri::command]
 fn recheck(state: State<Shared>, app: AppHandle) -> Result<()> {
-    recovery::sweep(&state.db.lock().unwrap())?;
+    state.recheck_processes()?;
     refresh(&app);
     Ok(())
 }
@@ -316,35 +388,18 @@ async fn refresh_limits(
     provider: Option<String>,
 ) -> Result<()> {
     if provider.as_deref() == Some("claude") {
-        let result = claude::refresh_limits(&state.claude.clone()?, &state.db).await;
+        let result = claude::refresh_limits(&state.binary("claude")?, &state.db).await;
         refresh(&app);
         return result;
     }
-    let cli = state.cli.clone()?;
-    if !provider::verified(&cli) {
-        return Err("Codex changed. The privacy check must be repeated.".into());
-    }
+    let cli = state.binary("codex")?;
     let result = provider::refresh_limits(&cli, &state.db).await;
     refresh(&app);
     result
 }
 #[tauri::command]
 fn set_concurrency(state: State<Shared>, limit: usize) -> Result<()> {
-    if !(1..=10).contains(&limit) {
-        return Err("Choose 1 to 10 concurrent agents.".into());
-    }
-    let live = state.live.lock().unwrap();
-    if !live.is_empty() {
-        return Err("Change the limit when all tasks are idle.".into());
-    }
-    state
-        .db
-        .lock()
-        .unwrap()
-        .save("concurrency", &limit.to_string())
-        .map_err(err)?;
-    *state.slots.lock().unwrap() = (limit, Arc::new(Semaphore::new(limit)));
-    Ok(())
+    state.change_limit(limit)
 }
 #[tauri::command]
 async fn changes(state: State<'_, Shared>, id: String) -> Result<integration::Preview> {
@@ -426,6 +481,9 @@ fn prepare_builder(state: &Desktop, task: NewTask, source: Option<&str>) -> Resu
     if !matches!(provider.as_str(), "codex" | "claude") {
         return Err("Unknown provider.".into());
     }
+    if mode.as_deref() == Some("dangerous") {
+        return Err("Enable dangerous mode explicitly in the task composer.".into());
+    }
     if let Some(mode) = &mode {
         policy::validate_mode(mode)?;
     }
@@ -504,18 +562,6 @@ fn prepare_builder(state: &Desktop, task: NewTask, source: Option<&str>) -> Resu
     }
     Ok(id)
 }
-#[tauri::command]
-fn dictate() -> Result<()> {
-    let main = objc2::MainThreadMarker::new().ok_or("Dictation needs an active window.")?;
-    let app = objc2_app_kit::NSApplication::sharedApplication(main);
-    // AppKit forwards the standard action to the focused editor. No audio is read by Cadence.
-    let started = unsafe { app.sendAction_to_from(objc2::sel!(startDictation:), None, None) };
-    if !started {
-        return Err("Use the macOS Dictation shortcut while the message field is focused. Check System Settings → Keyboard → Dictation.".into());
-    }
-    Ok(())
-}
-
 #[tauri::command]
 async fn reference_file(state: State<'_, Shared>, id: String) -> Result<Option<String>> {
     let root = {
@@ -768,11 +814,7 @@ fn submit_run(
     let recipient = review_recipient(&task, reviewer.as_ref(), expected.as_ref())?;
     let review_key = reviewer.map(|r| r.key);
     let is_claude = recipient == "claude";
-    let binary = if is_claude {
-        state.claude.clone()
-    } else {
-        state.cli.clone()
-    };
+    let binary = state.binary(&recipient);
     if !setup_only {
         binary.as_ref().map_err(err)?;
     }
@@ -844,59 +886,68 @@ fn submit_run(
             review,
         };
         let outcome: Result<&str> = async {
-            let _project=tokio::select!{
+            tokio::select! {
                 biased;
                 _=rx.recv()=>return Ok("Stopped"),
-                permit=s.project_slots.acquire(&task.repo,expected.as_ref().and_then(|p|p.concurrency))=>permit?,
-            };
-            let slots=s.slots.lock().unwrap().1.clone();
-            let _permit = tokio::select! {
-            biased;
-            _=rx.recv()=>return Ok("Stopped"),
-            slot=slots.acquire()=>slot.map_err(err)?,
-            };
-            {
-                let db=s.db.lock().unwrap();
-                recovery::starting(&db,&id)?;
+                result=s.acquire_slot(&id)=>result?,
             }
             notify();
-            let t=s.task(&id)?;
-            let path=s.path(&t)?;
-            if t.mode!=task.mode {return Err("Task permissions changed. Check them and retry.".into())}
-            meter::admit(&s.db.lock().unwrap(),&id)?;
-            if t.budget>0 && t.tokens.unwrap_or(0)>=t.budget{return Err("Task token limit reached.".into())}
-            policy::authorize(&s.db.lock().unwrap(),&authorized,&expected,setup_only)?;
+            let t = s.task(&id)?;
+            let path = s.path(&t)?;
+            if t.mode != task.mode {
+                return Err("Task permissions changed. Check them and retry.".into());
+            }
+            meter::admit(&s.db.lock().unwrap(), &id)?;
+            if t.budget > 0 && t.tokens.unwrap_or(0) >= t.budget {
+                return Err("Task token limit reached.".into());
+            }
+            policy::authorize(&s.db.lock().unwrap(), &authorized, &expected, setup_only)?;
             if !review && t.setup_pending {
-                let script=expected.as_ref().map_or("",|p|p.setup.as_str());
-                if !policy::setup(&session,&path,script,&mut rx).await? {return Ok("Stopped")}
-                if setup_only {return Ok("Ready")}
-                if !script.is_empty() {s.path(&t)?;}
-            }
-            let binary=binary?;
-            if !is_claude {
-                let verified = provider::verified(&binary);
-                #[cfg(test)]
-                let verified = verified || binary == PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../qa/codex_fixture.py");
-                if !verified {return Err("Codex changed. Repeat the privacy check.".into())}
-            }
-            let tmp;
-            let (cwd,goal)=
-            if let Some(key)=review_key.as_ref(){
-                let p=integration::checked(&s.db,&t,&path,key)?;
-                if p.patch.len()>96000 || store::redact(&p.patch)!=p.patch {
-                    return Err("Review paused. Check for credentials or reduce the patch to 96 KB.".into())
+                let script = expected.as_ref().map_or("", |p| p.setup.as_str());
+                if !policy::setup(&session, &path, script, &mut rx).await? {
+                    return Ok("Stopped");
                 }
-                tmp=tempfile::tempdir().map_err(err)?;
-                let cwd=tmp.path().canonicalize().map_err(err)?;
-                let goal=review_prompt(&prompt, &p.patch);
-                session.message("receipt",&format!("Review of {} · {} at {}", &key[..10],p.target,&p.tip[..8]))?;
-                (cwd,goal)
-            }else{(path,prompt)};
-            policy::authorize(&s.db.lock().unwrap(),&authorized,&expected,setup_only)?;
-            if rx.try_recv().is_ok(){return Ok("Stopped")}
-            let result = if is_claude {claude::run(&session,&binary,&cwd,&goal,rx).await}
-            else {session.run(&binary, &cwd, &goal, rx).await};
-            let pid = session.db(|db| db.0.query_row("SELECT pid FROM tasks WHERE id=?", [&id], |row| row.get::<_, Option<u32>>(0)))?;
+                if setup_only {
+                    return Ok("Ready");
+                }
+                if !script.is_empty() {
+                    s.path(&t)?;
+                }
+            }
+            let binary = binary?;
+            let tmp;
+            let (cwd, goal) = if let Some(key) = review_key.as_ref() {
+                let p = integration::checked(&s.db, &t, &path, key)?;
+                if p.patch.len() > 96000 || store::redact(&p.patch) != p.patch {
+                    return Err(
+                        "Review paused. Check for credentials or reduce the patch to 96 KB.".into(),
+                    );
+                }
+                tmp = tempfile::tempdir().map_err(err)?;
+                let cwd = tmp.path().canonicalize().map_err(err)?;
+                let goal = review_prompt(&prompt, &p.patch);
+                session.message(
+                    "receipt",
+                    &format!("Review of {} · {} at {}", &key[..10], p.target, &p.tip[..8]),
+                )?;
+                (cwd, goal)
+            } else {
+                (path, prompt)
+            };
+            policy::authorize(&s.db.lock().unwrap(), &authorized, &expected, setup_only)?;
+            if rx.try_recv().is_ok() {
+                return Ok("Stopped");
+            }
+            let result = if is_claude {
+                claude::run(&session, &binary, &cwd, &goal, rx).await
+            } else {
+                session.run(&binary, &cwd, &goal, rx).await
+            };
+            let pid = session.db(|db| {
+                db.0.query_row("SELECT pid FROM tasks WHERE id=?", [&id], |row| {
+                    row.get::<_, Option<u32>>(0)
+                })
+            })?;
             if let Some(pid) = pid {
                 recovery::wait_for_helpers(pid).await;
             }
@@ -941,6 +992,7 @@ fn submit_run(
             }
             live.remove(&id);
         }
+        s.slots_changed.notify_waiters();
         changed(true);
     });
     Ok(())
@@ -966,12 +1018,15 @@ fn main() {
             #[cfg(test)]
             let state = lifecycle_qa::setup(app);
             app.manage(Arc::new(state));
+            if !cfg!(test) {
+                check_providers(app.handle());
+            }
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                     let state = handle.state::<Shared>();
-                    let result = recovery::sweep(&state.db.lock().unwrap());
+                    let result = state.recheck_processes();
                     match result {
                         Ok(0) => {}
                         Ok(_) => refresh(&handle),
@@ -994,11 +1049,16 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            git_panel::git_panel,
+            github::github_request,
+            inbox::workspace_repositories,
+            inbox::github_task,
+            verify_providers,
             sessions::sidebar,
             sessions::resume_session,
             mark_read,
             reference_file,
-            dictate,
+            dictation::dictate,
             models::list_models,
             models::choose_model,
             privacy::connections,

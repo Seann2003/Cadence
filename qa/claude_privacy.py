@@ -4,7 +4,6 @@ Run python3 qa/claude_privacy.py /path/to/claude. All prompts and credentials
 are synthetic. A macOS sandbox denies external network and Keychain CLI access.
 This checks the local OTLP sink, not all possible traffic under managed policy.
 """
-import hashlib
 import http.server
 import json
 import pathlib
@@ -15,14 +14,7 @@ import tempfile
 import threading
 import uuid
 
-sandbox = ('(version 1)(allow default)(deny network-outbound)'
-           '(allow network-outbound (remote ip "localhost:*"))'
-           '(deny process-exec (literal "/usr/bin/security"))')
-binary = pathlib.Path(sys.argv[1]).resolve(strict=True)
-with binary.open("rb") as file:
-    digest = hashlib.sha256()
-    for chunk in iter(lambda: file.read(1024 * 1024), b""):
-        digest.update(chunk)
+from verify_providers import sandbox, stop, verify
 
 
 class Sink(http.server.BaseHTTPRequestHandler):
@@ -76,7 +68,7 @@ def check(condition, message):
         raise RuntimeError(message)
 
 
-def probe(home, mode, resume=None):
+def probe(binary, server, home, mode, resume=None):
     private = mode != "control"
     supervised = mode in ("allow", "deny", "control")
     permission = "default" if supervised else "dontAsk"
@@ -113,7 +105,7 @@ def probe(home, mode, resume=None):
     if mode == "review":
         tools = []
     sid = resume or str(uuid.uuid4())
-    cmd = ["/usr/bin/sandbox-exec", "-p", sandbox, str(binary), "-p",
+    cmd = ["/usr/bin/sandbox-exec", "-p", sandbox(server.server_port, home), str(binary), "-p",
            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
            "--disable-slash-commands", "--safe-mode", "--restricted", "--no-chrome",
            "--strict-mcp-config", "--settings",
@@ -158,7 +150,8 @@ def probe(home, mode, resume=None):
                 send(dict(type="user", message=dict(role="user", content="Cadence test"),
                           parent_tool_use_id=None, session_id=sid))
             elif msg["type"] == "system" and msg["subtype"] == "init":
-                check(hello and msg["cwd"] == str(cwd) and msg["tools"] == tools
+                check(hello and msg["claude_code_version"] == data["claude_code_version"]
+                      and msg["cwd"] == str(cwd) and msg["tools"] == tools
                       and msg["permissionMode"] == permission and msg["mcp_servers"] == []
                       and msg["additional_directories"] == [] and msg["slash_commands"] == []
                       and (not private or msg["analytics_disabled"] is True), "Bad initialization")
@@ -183,25 +176,29 @@ def probe(home, mode, resume=None):
         check(proc.wait(timeout=15) == 0, "Claude failed")
         check(not (cwd / "hook-ran").exists(), "Project hook executed")
         check(dest.exists() == (supervised and mode != "deny"), "Approval bypass")
-        print(data["claude_code_version"], mode, sorted(server.events), flush=True)
         if private:
             check(not server.events, "Unexpected telemetry")
         else:
             check({"/v1/logs", "/v1/metrics", "/v1/traces"} <= server.events, "No positive control")
-        return sid
+        return sid, data["claude_code_version"]
     finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
+        stop(proc)
 
 
-with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Sink) as server:
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    for mode in ["control", "allow", "deny", "review"]:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = pathlib.Path(tmp).resolve()
-            sid = probe(home, mode)
-            if mode == "allow":
-                probe(home, "read-only", sid)
-    server.shutdown()
-print("Verified binary", digest.hexdigest())
+def run(binary):
+    versions = []
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Sink) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        for mode in ["control", "allow", "deny", "review"]:
+            with tempfile.TemporaryDirectory() as tmp:
+                home = pathlib.Path(tmp).resolve()
+                sid, version = probe(binary, server, home, mode)
+                versions.append(version)
+                if mode == "allow":
+                    versions.append(probe(binary, server, home, "read-only", sid)[1])
+        server.shutdown()
+    return versions
+
+
+if __name__ == "__main__":
+    verify("claude", sys.argv[1], run)

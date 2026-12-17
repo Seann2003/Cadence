@@ -49,6 +49,8 @@ export type Snapshot = {
   local_projects: string[];
   selected: string | null;
   concurrency: number;
+  slots: { used: number; detached: number; uncertain: number };
+  checking: boolean;
   quotas: Quota[];
   resets: number | null;
   provider: string | null;

@@ -165,6 +165,7 @@ pub fn sweep(db: &Db) -> Result<usize> {
         let n = tx
             .execute(
                 "UPDATE tasks SET status=?1,
+             running_provider=CASE WHEN ?1='Interrupted' THEN NULL ELSE running_provider END,
              pid=CASE WHEN ?1='Interrupted' THEN NULL ELSE pid END,
              process_stamp=CASE WHEN ?1='Interrupted' THEN NULL ELSE process_stamp END
              WHERE id=?2 AND status=?3 AND pid IS ?4 AND process_stamp IS ?5",

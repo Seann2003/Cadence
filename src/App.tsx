@@ -59,10 +59,17 @@ import {
   providerName,
   type Message,
 } from "./model";
-import { Permissions, ProjectSettings, modeName } from "./Settings";
+import {
+  Permissions,
+  ProjectSettings,
+  modeName,
+  modeDetails,
+} from "./Settings";
 import { Usage } from "./Usage";
 import { Projects } from "./Projects";
 import { Conversation } from "./Conversation";
+import { useInbox, InboxButtons, WorkspaceInbox, type Source } from "./Inbox";
+import { GitDock, Repository, type Tab } from "./Repository";
 import { Diff } from "./Diff";
 import "./graphite.css";
 import { SessionRow, TaskList, entryKey } from "./Sidebar";
@@ -89,6 +96,8 @@ const initial: Snapshot = {
   local_projects: [],
   selected: null,
   concurrency: 2,
+  slots: { used: 0, detached: 0, uncertain: 0 },
+  checking: false,
   quotas: [],
   resets: null,
   provider: null,
@@ -202,11 +211,16 @@ function App() {
     [pending, setPending] = useState(""),
     [pages, setPages] = useState<number[]>([]),
     [hasOlder, older] = useState(false);
+  const [gitTab, setGitTab] = useState<Tab>("Changes");
   const [focusMode, focus] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null),
     feed = useRef<HTMLDivElement>(null),
     loading = useRef(false);
   const project = repo ?? data.selected ?? data.projects[0] ?? "";
+  const inWorkspace = modal === "Pull requests" || modal === "Issues";
+  const inbox = useInbox(project, inWorkspace);
+  const [source, setSource] = useState<Source>();
+  const limitsLocked = data.slots.used > 0 || data.tasks.some(active);
   const here = data.tasks.filter((t) => t.repo === project);
   const task = here.find((t) => t.id === selected) ?? here[0];
   const id = task?.id;
@@ -277,6 +291,7 @@ function App() {
     return () => window.removeEventListener("focus", reload);
   }, [sidebar.enabled]);
   const close = () => {
+    setSource(undefined);
     setExternal(undefined);
     setReviewer("");
     setTarget("");
@@ -687,6 +702,22 @@ function App() {
           choose={choose}
           selected={id}
         />
+        {project && !focusMode && (
+          <InboxButtons inbox={inbox} show={open} busy={busy} />
+        )}
+        {project && !localProject && !focusMode && (
+          <GitDock
+            key={project + id}
+            repo={project}
+            task={task?.local ? undefined : task}
+            disabled={busy}
+            dialog={modal === "Git & GitHub"}
+            open={(tab) => {
+              setGitTab(tab);
+              open("Git & GitHub");
+            }}
+          />
+        )}
         {!focusMode && !modal && (
           <Usage data={data} task={task} open={open} refresh={refresh} />
         )}
@@ -1045,7 +1076,6 @@ function App() {
                     >
                       <IconPaperclip />
                     </button>
-                    <span className="grow" />
                     <ModelPicker
                       key={id}
                       task={task}
@@ -1054,11 +1084,35 @@ function App() {
                       permissions={() => open("Task permissions")}
                     />
                     <button
+                      className={
+                        "footMode " +
+                        (task.mode === "dangerous"
+                          ? "red"
+                          : task.mode === "auto"
+                            ? "accent"
+                            : "")
+                      }
+                      title="Task permissions"
+                      disabled={busy || active(task) || locked}
+                      onClick={() => open("Task permissions")}
+                    >
+                      <IconShieldCheck />
+                      {modeName(task.mode)}
+                      <IconChevronDown />
+                    </button>
+                    <span className="grow" />
+                    <button
                       className="toolIcon"
                       title="Start macOS Dictation"
                       aria-label="Start macOS Dictation"
+                      disabled={busy}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
-                        editor.current?.focus();
+                        const el = editor.current;
+                        if (!el) return;
+                        el.focus();
+                        if (document.activeElement !== el) return;
+                        fail("");
                         invoke("dictate").catch((e) => fail(String(e)));
                       }}
                     >
@@ -1104,15 +1158,6 @@ function App() {
                     </>
                   )}
                   <span className="push" />
-                  <button
-                    className="footMode"
-                    title="Task permissions"
-                    disabled={busy || active(task) || locked}
-                    onClick={() => open("Task permissions")}
-                  >
-                    <IconShieldCheck />
-                    {modeName(task.mode)}
-                  </button>
                   {focusMode ? (
                     <button
                       className="line small"
@@ -1190,6 +1235,29 @@ function App() {
       )}
       {modal && (
         <Modal key={modal} title={modal} close={close} busy={busy}>
+          {inWorkspace && (
+            <WorkspaceInbox
+              key={project + modal}
+              section={modal}
+              inbox={inbox}
+              busy={busy}
+              perform={perform}
+              start={(entry) => {
+                setSource(entry);
+                setTarget(entry.repo);
+                open("New task");
+              }}
+            />
+          )}
+          {modal === "Git & GitHub" && (
+            <Repository
+              repo={project}
+              task={task?.local ? undefined : task}
+              initial={gitTab}
+              busy={busy}
+              perform={perform}
+            />
+          )}
           {modal === "Project settings" && settings && (
             <ProjectSettings
               repo={project}
@@ -1212,17 +1280,19 @@ function App() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                const mode = new FormData(e.currentTarget).get("mode") || null;
+                const form = new FormData(e.currentTarget);
+                const mode = form.get("mode") || null;
+                const confirmDanger = form.has("confirmDanger");
                 perform(async () => {
-                  await invoke("task_mode", { id, mode });
+                  await invoke("task_mode", { id, mode, confirmDanger });
                   close();
                 });
               }}
             >
               <Permissions mode={policy?.mode} task={task} />
               <p>
-                Applies to this task on its next turn. Read-only blocks agent
-                edits. Approved project setup runs separately.
+                Applies to the next turn and later turns on this task. Reviews
+                stay read-only. Approved setup runs separately.
               </p>
               <button className="btn primary" disabled={busy}>
                 Save permissions
@@ -1269,9 +1339,20 @@ function App() {
               }}
             >
               <p>
-                Each running builder or reviewer occupies one slot across all
-                projects, including while waiting for approval. Other tasks
-                queue in order.
+                Each builder or reviewer uses one slot, including while waiting
+                for approval. Tasks start in order when both the project and
+                global limits allow.
+              </p>
+              <p>
+                {data.slots.used} of {data.concurrency} slots in use
+                {data.slots.detached + data.slots.uncertain > 0 && (
+                  <>
+                    {" "}
+                    · {data.slots.detached} detached · {data.slots.uncertain}{" "}
+                    awaiting verification. Cadence checks for process exit every
+                    30 seconds.
+                  </>
+                )}
               </p>
               <label>
                 Maximum concurrent agents
@@ -1282,16 +1363,14 @@ function App() {
                   required
                   min={1}
                   max={10}
+                  disabled={limitsLocked}
                   defaultValue={data.concurrency}
                 />
               </label>
-              {data.tasks.some(active) && (
+              {limitsLocked && (
                 <p>Change this limit when all tasks are idle.</p>
               )}
-              <button
-                disabled={busy || data.tasks.some(active)}
-                className="btn primary"
-              >
+              <button disabled={busy || limitsLocked} className="btn primary">
                 Save limit
               </button>
             </form>
@@ -1600,37 +1679,62 @@ function App() {
                 const path = String(form.get("project"));
                 if (!title) return;
                 perform(async () => {
-                  const key = await invoke<string>("create_task", {
-                    task: {
-                      repo: path,
-                      provider: form.get("provider"),
-                      mode: form.get("mode") || null,
-                      id: actionId(),
-                      title,
-                      budget: limit,
+                  const key = await invoke<string>(
+                    source ? "github_task" : "create_task",
+                    {
+                      ...(source && {
+                        root: source.root,
+                        origin: source.origin,
+                        pull: source.pull,
+                        number: source.number,
+                      }),
+                      task: {
+                        repo: path,
+                        provider: form.get("provider"),
+                        mode: form.get("mode") || null,
+                        id: actionId(),
+                        title,
+                        budget: limit,
+                      },
                     },
-                  });
+                  );
                   if (scope === "needs") setScope("all");
                   setLimit(0);
                   change(path, key);
                 });
               }}
             >
-              <label>
-                Project
-                <select
-                  name="project"
-                  defaultValue={project}
-                  onChange={(e) => setTarget(e.target.value)}
-                  required
-                >
-                  {data.projects.map((path) => (
-                    <option key={path} value={path}>
-                      {folder(path)} · {path}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {source ? (
+                <>
+                  <input type="hidden" name="project" value={source.repo} />
+                  <p>
+                    {source.origin} · {source.pull ? "Pull request" : "Issue"} #
+                    {source.number}
+                  </p>
+                  <p className="gitText">{source.repo}</p>
+                  <p>
+                    Creating this task adds the repository to Cadence and
+                    prepares an editable draft with the GitHub link. The
+                    worktree starts at local HEAD.
+                  </p>
+                </>
+              ) : (
+                <label>
+                  Project
+                  <select
+                    name="project"
+                    defaultValue={project}
+                    onChange={(e) => setTarget(e.target.value)}
+                    required
+                  >
+                    {data.projects.map((path) => (
+                      <option key={path} value={path}>
+                        {folder(path)} · {path}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 Task name
                 <input
@@ -1638,6 +1742,11 @@ function App() {
                   autoFocus
                   name="title"
                   maxLength={120}
+                  defaultValue={
+                    source
+                      ? ("#" + source.number + " " + source.title).slice(0, 120)
+                      : ""
+                  }
                   placeholder="Retry failed requests"
                   required
                 />
@@ -1747,12 +1856,8 @@ function App() {
               </p>
               {modelSummary}
               <pre className="command">{pending}</pre>
-              <p>
-                {task.mode === "read-only"
-                  ? "Read-only. Agent edits are blocked."
-                  : isClaude
-                    ? "Claude can read files and request individual edits. Shell commands are disabled."
-                    : "Codex can edit files. Escalated commands require permission."}{" "}
+              <p className={task.mode === "dangerous" ? "red" : ""}>
+                {modeDetails(task.mode, isClaude)}{" "}
                 {task.local
                   ? task.mode === "read-only"
                     ? "This task reads the original folder."
@@ -1818,6 +1923,18 @@ function App() {
                   "Claude Code " +
                     data.claude +
                     " · Local exporter check passed for this executable."}
+              </p>
+              <button
+                className="btn"
+                disabled={busy || data.checking}
+                onClick={() => perform(() => invoke("verify_providers"))}
+              >
+                <IconRefresh />
+                {data.checking ? "Checking providers…" : "Recheck providers"}
+              </button>
+              <p>
+                Cadence checks installed CLIs at startup. New builds must pass
+                signature and offline privacy checks before use.
               </p>
               <p>
                 Cadence stores history in local SQLite and sends no analytics.

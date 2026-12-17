@@ -22,7 +22,7 @@ pub struct Preview {
     result: String,
 }
 
-fn target_branch(root: &Path) -> Result<String> {
+pub(crate) fn target_branch(root: &Path) -> Result<String> {
     let name = git(root, &["symbolic-ref", "--quiet", "HEAD"])
         .map_err(|_| "Check out a local branch in the project first.")?;
     Ok(name
@@ -30,7 +30,7 @@ fn target_branch(root: &Path) -> Result<String> {
         .ok_or("Choose a local branch.")?
         .to_owned())
 }
-fn clean(root: &Path) -> Result<()> {
+pub(crate) fn clean(root: &Path) -> Result<()> {
     if !git(
         root,
         &[
@@ -46,6 +46,9 @@ fn clean(root: &Path) -> Result<()> {
             "The project has local edits. Commit or move them yourself, then refresh.".into(),
         );
     }
+    check_operation(root)
+}
+pub(crate) fn check_operation(root: &Path) -> Result<()> {
     let dir = git(root, &["rev-parse", "--absolute-git-dir"])?;
     for marker in [
         "MERGE_HEAD",
@@ -63,7 +66,7 @@ fn clean(root: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn freeze(path: &Path) -> Result<String> {
+pub(crate) fn freeze(path: &Path) -> Result<String> {
     // Start with a copy so staged additions (including explicitly added ignored files)
     // stay tracked. Never stage into the actual worktree index.
     let tmp = tempfile::tempdir().map_err(err)?;
@@ -81,7 +84,7 @@ fn freeze(path: &Path) -> Result<String> {
     run(&["add", "--all", "--", "."])?;
     run(&["write-tree"])
 }
-fn patch(path: &Path, old: &str, new: &str) -> Result<String> {
+pub(crate) fn patch(path: &Path, old: &str, new: &str) -> Result<String> {
     git(
         path,
         &[

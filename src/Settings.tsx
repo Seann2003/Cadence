@@ -1,19 +1,71 @@
 import { useState } from "react";
 import type { Policy, Task } from "./model";
 
-export const modeName = (value?: string) =>
-  value === "read-only" ? "Read-only" : "Supervised";
+export function modeName(value?: string) {
+  switch (value) {
+    case "read-only":
+      return "Read-only";
+    case "auto":
+      return "Auto";
+    case "dangerous":
+      return "Dangerous";
+    default:
+      return "Supervised";
+  }
+}
+
+export function modeDetails(mode: string, claude: boolean) {
+  switch (mode) {
+    case "dangerous":
+      return "Dangerously skip permissions. Shell commands and edits can run without approval, access the network and change files outside this workspace.";
+    case "auto":
+      return claude
+        ? "Auto allows validated edits inside the task folder. Shell commands are disabled."
+        : "Auto allows workspace writes and sandboxed commands. Escalations are denied.";
+    case "read-only":
+      return "Read-only. Agent edits are blocked.";
+    default:
+      return claude
+        ? "Claude can read files and request individual edits. Shell commands are disabled."
+        : "Codex can edit files. Escalated commands require permission.";
+  }
+}
 
 export function Permissions({ mode, task }: { mode?: string; task?: Task }) {
+  const [selected, select] = useState(task?.mode_override ?? "");
   return (
-    <label>
-      Task permissions
-      <select name="mode" defaultValue={task?.mode_override ?? ""}>
-        <option value="">Project default · {modeName(mode)}</option>
-        <option value="supervised">Supervised</option>
-        <option value="read-only">Read-only</option>
-      </select>
-    </label>
+    <>
+      <label>
+        Task permissions
+        <select
+          name="mode"
+          value={selected}
+          onChange={(e) => select(e.target.value)}
+        >
+          <option value="">Project default · {modeName(mode)}</option>
+          <option value="read-only">Read-only</option>
+          <option value="supervised">Supervised</option>
+          <option value="auto">Auto</option>
+          {task && (
+            <option value="dangerous">Dangerously skip permissions</option>
+          )}
+        </select>
+      </label>
+      {task && (
+        <p className={selected === "dangerous" ? "red" : ""}>
+          {modeDetails(
+            selected || mode || "supervised",
+            task.provider === "claude",
+          )}
+        </p>
+      )}
+      {selected === "dangerous" && (
+        <label className="choice">
+          <input type="checkbox" name="confirmDanger" required /> I accept
+          unrestricted command access for this task.
+        </label>
+      )}
+    </>
   );
 }
 

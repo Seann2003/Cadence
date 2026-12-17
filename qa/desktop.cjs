@@ -19,6 +19,8 @@ const { chromium } = require("playwright"),
       let state = {
         selected: null,
         concurrency: 3,
+        slots: { used: 0, detached: 0, uncertain: 0 },
+        checking: false,
         quotas: [],
         tasks: [],
         projects: [],
@@ -80,6 +82,12 @@ const { chromium } = require("playwright"),
               state.tasks.find((t) => t.id === body.id).unread = false;
               window.readTask = body.id;
               return;
+            case "verify_providers":
+              window.providerCheck = true;
+              state.provider = "0.177.5";
+              state.claude = null;
+              state.claude_error = "Claude failed the offline privacy check.";
+              return;
             case "connections":
               return {
                 inspected: 1,
@@ -130,6 +138,18 @@ const { chromium } = require("playwright"),
               return;
             case "reference_file":
               return "src/retry.ts";
+            case "dictate": {
+              const el = document.activeElement;
+              (window.dictationCalls ??= []).push([
+                el.tagName,
+                el.selectionStart,
+                el.selectionEnd,
+                el.value,
+              ]);
+              if (window.dictationCalls.length === 1)
+                throw "Use the macOS Dictation shortcut.";
+              return;
+            }
             case "snapshot":
               if (window.long) state.tasks[0].last_message_id = 161;
               return structuredClone(state);
@@ -172,7 +192,196 @@ const { chromium } = require("playwright"),
               state.policies[body.repo] = body.settings;
               window.savedPolicy = body;
               return;
+            case "workspace_repositories":
+              window.scans = (window.scans ?? 0) + 1;
+              return {
+                repos: ["api", "web"].map((n) => ({
+                  repo: body.root + "/" + n,
+                  origin: "team/" + n,
+                })),
+                warnings: [],
+              };
+            case "github_task":
+              window.handoff = body;
+              state.projects.push(body.task.repo);
+              state.tasks.unshift({
+                ...t,
+                ...body.task,
+                status: "Ready",
+                local: false,
+                branch: "cadence/test",
+                draft:
+                  "Review https://github.com/" +
+                  body.origin +
+                  "/pull/" +
+                  body.number,
+                last_message_id: null,
+                has_thread: false,
+              });
+              return body.task.id;
+            case "git_panel": {
+              const { operation: op, target } = body;
+              const remote = {
+                origin: "demo/Atlas",
+                branch: target.id ? "cadence/retry" : "main",
+              };
+              if (op.kind === "remote") return remote;
+              if (op.kind === "publish" || op.kind === "switch") {
+                window.gitWrite = body;
+                return { notice: "Git operation succeeded" };
+              }
+              return {
+                ...remote,
+                head: "c".repeat(40),
+                base: "origin/main",
+                added: 2,
+                removed: 1,
+                new_files: 1,
+                branches: ["main", "fix"],
+                remotes: ["main", "topic"],
+                ahead: 1,
+                dirty: !!target.id,
+                pushable: true,
+                key: "snapshot",
+                diff: "+overall",
+                changes: "@@ -1 +1,2 @@\n-old\n+updated\n+retry",
+                commits: "cafe Retry",
+                blocked: null,
+              };
+            }
+            case "github_request": {
+              const request = body.request;
+              const row = {
+                id: 15,
+                number: 7,
+                user: { login: "tester" },
+                title: "Fix retries",
+                state: "open",
+                head: { sha: "a".repeat(40), ref: "fix" },
+                base: { ref: "main" },
+                updated_at: "2026-12-17",
+                name: "CI",
+                display_title: "Check retries",
+                head_branch: "fix",
+                status: "completed",
+                conclusion: "failure",
+              };
+              switch (request.kind) {
+                case "inbox": {
+                  const web = body.origin === "team/web";
+                  if (web && window.failWeb) throw Error("Web access revoked");
+                  const user = { login: web ? "mila" : "dev" };
+                  const item = {
+                    number: request.after ? 6 : 7,
+                    title: request.after
+                      ? "Older change"
+                      : request.closed
+                        ? "Archived change"
+                        : web
+                          ? "Improve keyboard navigation"
+                          : "Handle retry timeouts",
+                    state: request.closed ? "MERGED" : "OPEN",
+                    author: user,
+                    updatedAt: "2026-12-17",
+                    assignees: { nodes: [user] },
+                    reviewRequests: {
+                      nodes: [
+                        { requestedReviewer: { login: web ? "dev" : "mila" } },
+                      ],
+                    },
+                    mergeable: web ? "CONFLICTING" : "MERGEABLE",
+                    reviewDecision: web ? "REVIEW_REQUIRED" : "APPROVED",
+                    commits: {
+                      nodes: [
+                        {
+                          commit: {
+                            statusCheckRollup: {
+                              state: web ? "FAILURE" : "SUCCESS",
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  };
+                  return {
+                    viewer: { login: "dev" },
+                    repository: {
+                      pullRequests: {
+                        nodes: [item],
+                        totalCount: web ? 1 : 2,
+                        pageInfo: {
+                          hasNextPage: !web && !request.after,
+                          endCursor: "older",
+                        },
+                      },
+                      issues: {
+                        nodes: [
+                          {
+                            number: 9,
+                            title: web
+                              ? "Fix keyboard shortcut"
+                              : "Report timeout",
+                            author: user,
+                            updatedAt: item.updatedAt,
+                            state: "OPEN",
+                            assignees: item.assignees,
+                          },
+                        ],
+                        totalCount: 1,
+                        pageInfo: { hasNextPage: false },
+                      },
+                    },
+                  };
+                }
+                case "repository":
+                  return { default_branch: "main" };
+                case "branches":
+                  return [{ name: "main" }, { name: "fix" }];
+                case "inline":
+                  return [
+                    {
+                      id: 4,
+                      user: { login: "reader" },
+                      body: "Check timeout",
+                      path: "retry.ts",
+                      line: 12,
+                    },
+                  ];
+                case "pulls":
+                case "issues":
+                  return [row];
+                case "issue":
+                case "pull":
+                case "run":
+                  return row;
+                case "comments":
+                case "reviews":
+                  return [];
+                case "files":
+                  return [
+                    {
+                      filename: "retry.ts",
+                      patch: "+retry",
+                      additions: 1,
+                      deletions: 0,
+                    },
+                  ];
+                case "checks":
+                  return {
+                    check_runs: [{ name: "Build", conclusion: "success" }],
+                  };
+                case "runs":
+                  if ("closed" in request) throw Error("Invalid run query");
+                  return { workflow_runs: [row] };
+                case "jobs":
+                  return { jobs: [{ name: "Test", conclusion: "failure" }] };
+                default:
+                  window.githubWrite = request;
+                  return null;
+              }
+            }
             case "task_mode":
+              window.modeChange = body;
               t.mode_override = body.mode;
               t.mode =
                 body.mode ?? state.policies[t.repo]?.mode ?? "supervised";
@@ -295,6 +504,7 @@ const { chromium } = require("playwright"),
               return;
             case "refresh_limits":
               window.reads = (window.reads ?? 0) + 1;
+              state.slots = { used: 2, detached: 1, uncertain: 1 };
               state.resets = 2;
               state.quotas = [
                 {
@@ -372,6 +582,21 @@ const { chromium } = require("playwright"),
     await p.waitForFunction(() =>
       document.querySelector("textarea").value.includes("@src/retry.ts"),
     );
+    const draft = p.locator("textarea");
+    const original = await draft.inputValue();
+    await draft.evaluate((el) => el.setSelectionRange(2, 5));
+    await click("Start macOS Dictation");
+    await p.getByText("Use the macOS Dictation shortcut.").waitFor();
+    await p
+      .getByRole("button", { name: "Start macOS Dictation" })
+      .press("Enter");
+    await p.locator(".error").waitFor({ state: "hidden" });
+    assert.deepEqual(await p.evaluate(() => window.dictationCalls), [
+      ["TEXTAREA", 2, 5, original],
+      ["TEXTAREA", 2, 5, original],
+    ]);
+    assert.equal(await draft.inputValue(), original);
+    assert.equal(await p.getByRole("dialog").count(), 0);
     const chooseModel = p.getByRole("button", { name: /Choose model/ });
     await chooseModel.click();
     await p.getByLabel("Search models").fill("6.3");
@@ -396,7 +621,119 @@ const { chromium } = require("playwright"),
     await click("Codex models");
     await p.keyboard.press("Escape");
     await p.locator(".modelPanel").waitFor({ state: "hidden" });
+    const dialog = p.getByRole("dialog");
+    const action = (name) =>
+      dialog.getByRole("button", { name, exact: true }).first().click();
+    async function modeCheck(initial, provider) {
+      await click(initial);
+      await dialog.locator("select[name=mode]").selectOption("auto");
+      await dialog
+        .getByText(
+          provider === "claude" ? /validated edits/ : /sandboxed commands/,
+        )
+        .waitFor();
+      await action("Save permissions");
+      await click("Auto");
+      await dialog.locator("select[name=mode]").selectOption("dangerous");
+      await action("Save permissions");
+      assert.equal(await p.evaluate(() => window.modeChange.mode), "auto");
+      await dialog.getByRole("checkbox").check();
+      await action("Save permissions");
+      await click("Dangerous");
+      assert.equal(
+        await p.evaluate(() => window.modeChange.confirmDanger),
+        true,
+      );
+      await dialog.locator("select[name=mode]").selectOption("supervised");
+      await action("Save permissions");
+      await dialog.waitFor({ state: "hidden" });
+    }
+    await modeCheck("Supervised", "codex");
     await shot("composer");
+    await click("Commit & push");
+    await dialog.getByLabel("Commit message").fill("Fix retry");
+    await shot("checkout");
+    await action("Commit & push");
+    await action("Cancel");
+    assert.equal(await p.evaluate(() => window.gitWrite), undefined);
+    await action("Commit & push");
+    await action("Confirm commit and push");
+    await p.waitForFunction(() => window.gitWrite?.operation.push);
+    assert.equal(
+      await p.evaluate(() => window.gitWrite.operation.key),
+      "snapshot",
+    );
+    await action("Branches");
+    await dialog.getByLabel("Git checkout").selectOption("project");
+    await action("Switch");
+    await action("Confirm switch branch");
+    await p.waitForFunction(
+      () =>
+        window.gitWrite?.operation.branch === "fix" &&
+        !window.gitWrite.target.id,
+    );
+    await action("Track & switch");
+    await action("Confirm track remote branch");
+    await p.waitForFunction(
+      () =>
+        window.gitWrite.operation.track &&
+        window.gitWrite.operation.branch === "topic",
+    );
+    await action("Pull requests");
+    await action("New pull request");
+    await dialog.getByLabel("Title", { exact: true }).fill("Test draft");
+    await dialog.getByLabel("Create as draft").check();
+    await action("Review pull request");
+    await action("Confirm create pull request");
+    await p.waitForFunction(
+      () =>
+        window.githubWrite?.kind === "create_pull" &&
+        window.githubWrite.draft &&
+        window.githubWrite.base === "main",
+    );
+    await dialog.getByText("Fix retries").click();
+    await action("Files");
+    await dialog.getByText(/retry.ts ·/).click();
+    await shot("pull");
+    await action("Inline comments");
+    await dialog.getByText("Check timeout").waitFor();
+    await action("Checks");
+    await dialog.getByText(/Build success/).waitFor();
+    await action("Approve");
+    await action("Confirm Approve");
+    await p.waitForFunction(() => window.githubWrite?.event === "APPROVE");
+    await action("Merge PR");
+    await action("Confirm merge PR");
+    await p.waitForFunction(
+      () =>
+        window.githubWrite?.kind === "merge" &&
+        window.githubWrite.sha === "a".repeat(40),
+    );
+    await action("Issues");
+    await action("New issue");
+    await dialog.getByLabel("Title", { exact: true }).fill("Report timeout");
+    await action("Review issue");
+    await action("Confirm create issue");
+    await p.waitForFunction(
+      () =>
+        window.githubWrite?.kind === "create_issue" &&
+        window.githubWrite.title === "Report timeout",
+    );
+    await dialog.getByText("Fix retries").click();
+    await dialog.getByLabel("Comment or review").fill("Reviewed");
+    await action("Comment");
+    await action("Confirm post comment");
+    await p.waitForFunction(() => window.githubWrite?.kind === "comment");
+    await action("Actions");
+    await dialog.getByText("Check retries").click();
+    await dialog.getByText("Test failure").waitFor();
+    await action("Rerun failed jobs");
+    await action("Confirm rerun failed jobs");
+    await p.waitForFunction(
+      () => window.githubWrite?.action === "rerun-failed-jobs",
+    );
+    await p.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     await p.fill("textarea", "Please check local indexes.");
     await p.keyboard.press("Enter");
     await click("Send to Codex");
@@ -462,8 +799,11 @@ const { chromium } = require("playwright"),
     await click("Show remaining");
     assert.ok((await card.innerText()).includes("49%"));
     await click("Show used");
+    await card.getByText("2 / 3 slots in use").waitFor();
+    await card.getByText("1 detached · 1 awaiting verification").waitFor();
     await click("Parallel tasks");
     await p.getByRole("dialog").waitFor();
+    assert.ok(await p.getByRole("button", { name: "Save limit" }).isDisabled());
     await p.keyboard.press("Escape");
     await card.waitFor({ state: "hidden" });
 
@@ -572,9 +912,11 @@ const { chromium } = require("playwright"),
     );
     await shot("picker-small");
     await p.keyboard.press("Escape");
-    await click("Read-only");
-    await p.locator("select[name=mode]").selectOption("supervised");
-    await click("Save permissions");
+    await modeCheck("Read-only", "claude");
+    await click("GitHub");
+    await dialog.getByText("Fix retries").waitFor();
+    await shot("github-small");
+    await p.keyboard.press("Escape");
     await p.getByLabel("Message Claude").fill("Check settings");
     await p.keyboard.press("Enter");
     await p.getByText("npm test", { exact: true }).waitFor();
@@ -658,6 +1000,75 @@ const { chromium } = require("playwright"),
     await click("Turn off discovery");
     assert.equal(await rail.getByText("Continue codex plan").count(), 0);
     assert.equal(await rail.getByText("Continue claude plan").count(), 1);
+    await p.getByTitle("Task actions").click();
+    await click("Provider and privacy");
+    await click("Recheck providers");
+    await p.getByText(/Codex 0.177.5/).waitFor();
+    await p
+      .getByText("Claude failed the offline privacy check.")
+      .first()
+      .waitFor();
+    assert.ok(await p.evaluate(() => window.providerCheck));
+    await p.keyboard.press("Escape");
+    assert.equal(await p.evaluate(() => window.scans), undefined);
+    await click("Pull requests");
+    await dialog.getByText("Improve keyboard navigation").waitFor();
+    await dialog.getByText("CI success").waitFor();
+    await dialog.getByText("Conflicts").waitFor();
+    await shot("workspace-inbox");
+    await dialog.getByLabel("Inbox filter").selectOption("Review requested");
+    assert.equal(await dialog.getByText("Handle retry timeouts").count(), 0);
+    await dialog.getByLabel("Inbox filter").selectOption("Authored by me");
+    assert.equal(
+      await dialog.getByText("Improve keyboard navigation").count(),
+      0,
+    );
+    await dialog.getByRole("button", { name: /Load more/ }).click();
+    await dialog.getByText("Older change").waitFor();
+    await dialog.getByLabel("Inbox filter").selectOption("All");
+    await action("Closed");
+    await dialog.getByText("Archived change").first().waitFor();
+    await action("Open");
+    await dialog.getByText("Handle retry timeouts").click();
+    await dialog.getByText("team/api #7").waitFor();
+    await action("← All pull requests");
+    await dialog.getByLabel("Inbox filter").selectOption("Unread in Cadence");
+    assert.equal(await dialog.getByText("Handle retry timeouts").count(), 0);
+    await dialog.getByText("Improve keyboard navigation").waitFor();
+    await p.keyboard.press("Escape");
+    assert.match(
+      await rail
+        .getByRole("button", { name: "Pull requests", exact: true })
+        .innerText(),
+      /3/,
+    );
+    await click("Issues");
+    await dialog.getByText("Fix keyboard shortcut").waitFor();
+    await dialog.getByLabel("Inbox filter").selectOption("Assigned to me");
+    assert.equal(await dialog.getByText("Fix keyboard shortcut").count(), 0);
+    await dialog.getByText("Report timeout").waitFor();
+    await dialog.getByLabel("Inbox filter").selectOption("All");
+    await dialog.getByLabel("Repository filter").selectOption("team/web");
+    await p.setViewportSize({ width: 760, height: 560 });
+    await shot("workspace-small");
+    await p.evaluate(() => (window.failWeb = true));
+    await action("Refresh workspace");
+    await dialog.getByText(/Cached results.*Web access revoked/).waitFor();
+    await p.evaluate(() => (window.failWeb = false));
+    await p.keyboard.press("Escape");
+    await click("Pull requests");
+    await dialog.getByText("Improve keyboard navigation").click();
+    await action("New agent task");
+    await dialog.locator("select[name=provider]").selectOption("claude");
+    await action("Create task");
+    await p.waitForFunction(
+      () =>
+        window.handoff?.number === 7 &&
+        window.handoff.origin === "team/web" &&
+        window.handoff.pull &&
+        window.handoff.task.provider === "claude" &&
+        window.handoff.task.repo === window.handoff.root + "/web",
+    );
     assert.deepEqual(errors, []);
     console.log("Frontend smoke test passed");
   } finally {

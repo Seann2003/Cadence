@@ -82,8 +82,8 @@ pub fn parse(provider: &str, rows: &Value) -> Result<Vec<Model>> {
 #[tauri::command]
 pub async fn list_models(state: State<'_, Shared>, provider: String) -> Result<Vec<Model>> {
     let raw = match provider.as_str() {
-        "claude" => claude::models(&state.claude.clone()?).await?,
-        "codex" => provider::models(&state.cli.clone()?).await?,
+        "claude" => claude::models(&state.binary("claude")?).await?,
+        "codex" => provider::models(&state.binary("codex")?).await?,
         _ => return Err("Unknown provider.".into()),
     };
     let rows = parse(&provider, &raw)?;

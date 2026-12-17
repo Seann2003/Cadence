@@ -32,9 +32,9 @@ async fn conversation() -> Result<()> {
         },
     )?;
     let raw = if provider == "claude" {
-        claude::models(&state.claude.clone()?).await?
+        claude::models(&state.binary("claude")?).await?
     } else {
-        provider::models(&state.cli.clone()?).await?
+        provider::models(&state.binary("codex")?).await?
     };
     let catalog = models::parse(provider, &raw)?;
     let choice = serde_json::from_value(json!({

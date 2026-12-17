@@ -24,7 +24,10 @@ impl Drop for StopOnDrop {
 fn ten_tasks_respect_global_and_project_limits() {
     let dir = tempfile::tempdir().unwrap();
     let mut desktop = Desktop::open(dir.path().join("state")).unwrap();
-    desktop.cli = Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../qa/codex_fixture.py"));
+    desktop.providers.get_mut().unwrap().insert(
+        "codex",
+        Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../qa/codex_fixture.py")),
+    );
     let state = Arc::new(desktop);
     let capped = projects::test_repository(dir.path());
     let second = tempfile::tempdir_in(dir.path()).unwrap();
@@ -159,8 +162,8 @@ fn ten_tasks_respect_global_and_project_limits() {
         let active = if remaining > 5 { 2 } else { 1 };
         let tasks = wait(active, remaining - active, 0);
         assert_eq!(
-            state.slots.lock().unwrap().1.available_permits(),
-            2 - active
+            scheduling::slots(&state.db.lock().unwrap()).unwrap().used,
+            active
         );
         let t = tasks
             .iter()
@@ -176,7 +179,10 @@ fn ten_tasks_respect_global_and_project_limits() {
     let completed = wait(0, 0, 0);
     assert_eq!(completed.len(), 10);
     assert!(!state.busy());
-    assert_eq!(state.slots.lock().unwrap().1.available_permits(), 2);
+    assert_eq!(
+        scheduling::slots(&state.db.lock().unwrap()).unwrap().used,
+        0
+    );
     let db = state.db.lock().unwrap();
     for t in completed {
         assert_eq!(t.tokens, Some(15));

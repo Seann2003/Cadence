@@ -11,7 +11,7 @@ The [native test](../src-tauri/src/lifecycle_qa.rs) runs the same Tauri entry po
 
 ## Observed December 17, 2026
 
-The combined build passed three consecutive runs of the uninstrumented test on Apple Silicon.
+The original combined build passed three consecutive runs of the uninstrumented test on Apple Silicon. The extended test also passed with a disposable Git worktree. It verified that Cadence rejected an unconfirmed request to bypass permissions and that the WebKit preview displayed a new untracked file before the first turn.
 
 1. A request for approval appeared in WebKit. Closing the window destroyed it while the supervisor kept the original request pending. The native menu bar item displayed an exclamation mark.
 2. Invoking the tray's Open handler recreated the window. The same approval key and unsent draft returned. Clicking Deny inside WebKit finished the turn. The app stayed open and rejected a duplicate answer.

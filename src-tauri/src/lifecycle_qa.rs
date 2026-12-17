@@ -25,9 +25,16 @@ pub fn setup(app: &mut tauri::App) -> Desktop {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let mut state = Desktop::open(root.join("app")).unwrap();
-    state.cli = Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../qa/codex_fixture.py"));
-    state.claude = Err("Disabled for lifecycle test".into());
-    let repo = projects::create(&root, "empty", "new", "").unwrap();
+    state.providers.get_mut().unwrap().insert(
+        "codex",
+        Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../qa/codex_fixture.py")),
+    );
+    state
+        .providers
+        .get_mut()
+        .unwrap()
+        .insert("claude", Err("Disabled for lifecycle test".into()));
+    let repo = projects::test_repository(&root);
     register(&state, &repo).unwrap();
     let id = prepare_task(
         &state,
@@ -82,6 +89,38 @@ fn pending(app: &AppHandle, id: &str) -> String {
     requests[0].key.clone()
 }
 
+// The cfg(test) command probes the AppKit target but cannot start Dictation.
+fn check_dictation(app: &AppHandle) {
+    let click = r#"(() => {
+        const editor = document.querySelector('textarea');
+        const mic = document.querySelector('button[aria-label="Start macOS Dictation"]');
+        if (!editor || !mic || mic.disabled) return false;
+        editor.setSelectionRange(2, 5);
+        mic.focus();
+        mic.click();
+        return true;
+    })()"#;
+    assert!(web(app, click));
+    let preserved = r#"(() => {
+        const editor = document.querySelector('textarea');
+        const alert = document.querySelector('.error[role="alert"]');
+        return alert?.textContent.includes('macOS Dictation shortcut')
+            && document.activeElement === editor && editor.value === 'unsent draft'
+            && editor.selectionStart === 2 && editor.selectionEnd === 5;
+    })()"#;
+    until("Dictation fallback with draft and selection intact", || {
+        web(app, preserved)
+    });
+    let dismiss = r#"(() => {
+        document.querySelector('.error button[aria-label="Dismiss"]').click();
+        return true;
+    })()"#;
+    assert!(web(app, dismiss));
+    println!(
+        "PASS: native Dictation command and shortcut fallback preserved draft, focus and selection"
+    );
+}
+
 fn exercise(app: &AppHandle) {
     let id = &app.state::<Scenario>().id;
     let state = app.state::<Shared>();
@@ -118,6 +157,39 @@ fn exercise(app: &AppHandle) {
         until("one approval in WebKit", || web(app, one));
         pending(app, id)
     };
+    // Wait for WebKit to mount its change listener before issuing the first turn.
+    until("initial composer", || {
+        web(app, "document.querySelector('textarea') !== null")
+    });
+    // Exercise the real IPC with a disposable worktree. Never run a bypass turn.
+    assert!(task_mode(app.state(), id.clone(), Some("dangerous".into()), None).is_err());
+    assert_eq!(state.task(id).unwrap().mode, "supervised");
+    fs::write(
+        state.trees.join(id).join("retry.txt"),
+        "review this change\n",
+    )
+    .unwrap();
+    until("Git controls", || {
+        web(app, "!!document.querySelector('.gitDock > button')")
+    });
+    assert!(web(
+        app,
+        "(() => {document.querySelector('.gitDock > button').click(); return true})()"
+    ));
+    until("Git preview in WebKit", || {
+        web(app,
+        "document.querySelector('.repository .code')?.textContent.includes('+review this change') === true")
+    });
+    assert!(web(
+        app,
+        r#"(() => {document.querySelector('dialog button[aria-label="Close"]').click();return true})()"#
+    ));
+    until("composer after Git preview", || {
+        web(app, "!document.querySelector('dialog')")
+    });
+    println!(
+        "PASS: native Git preview included a new task file and unconfirmed bypass was rejected"
+    );
     let key = start();
     draft(app.state(), id.clone(), "unsent draft".into()).unwrap();
     close();
@@ -132,6 +204,7 @@ fn exercise(app: &AppHandle) {
                 "document.querySelector('textarea')?.value === 'unsent draft'",
             )
     });
+    check_dictation(app);
     assert_eq!(pending(app, id), key);
     assert!(web(app, "(() => { const b = document.querySelector('.request .actions button'); if (b?.textContent.trim() !== 'Deny') return false; b.click(); return true; })()"));
     until("finish with window open", || {
@@ -158,6 +231,17 @@ pub fn start(app: AppHandle) {
     });
     thread::spawn(move || {
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&app))).is_err() {
+            if let Some(window) = app.get_webview_window("main") {
+                let (tx, rx) = sync_channel(1);
+                let _ = window.eval_with_callback(
+                    "[document.readyState, document.body?.textContent?.slice(0, 800), document.activeElement?.tagName, document.scripts[0]?.src]",
+                    move |result| { let _ = tx.send(result); }
+                );
+                eprintln!(
+                    "Lifecycle WebKit state: {:?}",
+                    rx.recv_timeout(Duration::from_secs(2))
+                );
+            }
             drop(app.state::<Scenario>().dir.lock().unwrap().take());
             std::process::exit(1);
         }

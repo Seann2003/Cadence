@@ -25,14 +25,33 @@ use uuid::Uuid;
 // Cleared with qa/privacy.py on macOS arm64. Changes require a fresh control.
 const SHA: &str = "6d04966587a2a8e4673cb93d1e2ea42c750b272b30abfa03c69e70a32012dd53";
 pub const VERSION: &str = "0.177.4";
-pub fn verified(path: &Path) -> bool {
-    let Ok(mut file) = fs::File::open(path) else {
-        return false;
-    };
-    let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher).is_ok() && format!("{:x}", hasher.finalize()) == SHA
+
+pub(crate) static GATE: crate::verification::Gate =
+    crate::verification::Gate::new("codex", SHA, VERSION);
+
+#[cfg(test)]
+fn fixture(path: &Path) -> bool {
+    path == PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../qa/codex_fixture.py")
 }
+
+pub fn version(path: &Path) -> Option<String> {
+    #[cfg(test)]
+    if fixture(path) {
+        return Some(VERSION.into());
+    }
+    GATE.version(path)
+}
+
+#[cfg(test)]
 pub fn discover() -> Result<PathBuf> {
+    search(false)
+}
+
+pub fn discover_checked() -> Result<PathBuf> {
+    search(true)
+}
+
+fn search(check_updates: bool) -> Result<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(home) = std::env::var_os("HOME") {
         let nvm = PathBuf::from(home).join(".nvm/versions/node");
@@ -51,29 +70,31 @@ pub fn discover() -> Result<PathBuf> {
         "/opt/homebrew/bin/codex".into(),
         "/usr/local/bin/codex".into(),
     ]);
-    let mut found = false;
-    for candidate in candidates {
-        if let Ok(path) = candidate.canonicalize() {
-            found = true;
-            if verified(&path) {
-                return Ok(path);
-            }
-            if let Some(root) = path.parent().and_then(Path::parent) {
-                let native = root.join(
-                    "node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex",
-                );
-                if verified(&native) {
-                    return Ok(native);
-                }
-            }
+    let mut paths = vec![];
+    for path in candidates.into_iter().filter_map(|p| p.canonicalize().ok()) {
+        // npm's JS launcher is never itself a provider.
+        if let Some(root) = path.parent().and_then(Path::parent) {
+            paths.push(root.join(
+                "node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex",
+            ));
+        }
+        if path.extension().is_none_or(|ext| ext != "js") {
+            paths.push(path);
         }
     }
-    Err(if found {
-        "Codex is installed but this executable has not passed Cadence’s privacy check."
-    } else {
-        "Codex was not found. Install Codex to run tasks."
+    GATE.discover(
+        paths,
+        check_updates,
+        "Codex was not found. Install Codex to run tasks.",
+    )
+}
+
+fn checked_version(path: &Path) -> Result<String> {
+    #[cfg(test)]
+    if fixture(path) {
+        return Ok(VERSION.into());
     }
-    .into())
+    GATE.checked_version(path)
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -150,21 +171,30 @@ fn private(c: &Value) -> bool {
             .iter()
             .all(|key| c["otel"][key] == "none")
 }
-fn supervised(v: &Value, path: &Path, review: bool) -> bool {
-    if review {
-        return v["approvalPolicy"] == "never"
-            && v["sandbox"]["type"] == "readOnly"
-            && v["sandbox"]["networkAccess"] == false
-            && v["cwd"].as_str() == path.to_str()
-            && v["modelProvider"] == "openai";
+fn permissions_match(v: &Value, path: &Path, mode: &str) -> bool {
+    if v["cwd"].as_str() != path.to_str() || v["modelProvider"] != "openai" {
+        return false;
     }
-    v["approvalPolicy"] == "on-request"
-        && v["approvalsReviewer"] == "user"
-        && v["sandbox"]["type"] == "workspaceWrite"
-        && v["sandbox"]["networkAccess"] == false
-        && v["sandbox"]["writableRoots"] == json!([])
-        && v["cwd"].as_str() == path.to_str()
-        && v["modelProvider"] == "openai"
+    let policy = if mode == "supervised" {
+        "on-request"
+    } else {
+        "never"
+    };
+    if v["approvalPolicy"] != policy {
+        return false;
+    }
+    let sandbox = &v["sandbox"];
+    match mode {
+        "read-only" => sandbox["type"] == "readOnly" && sandbox["networkAccess"] == false,
+        "dangerous" => sandbox["type"] == "dangerFullAccess",
+        "supervised" | "auto" => {
+            v["approvalsReviewer"] == "user"
+                && sandbox["type"] == "workspaceWrite"
+                && sandbox["networkAccess"] == false
+                && sandbox["writableRoots"] == json!([])
+        }
+        _ => false,
+    }
 }
 fn request(v: &Value) -> Option<Approval> {
     let p = &v["params"];
@@ -223,7 +253,8 @@ fn isolated_servers(status: &Value) -> bool {
             .is_some_and(|items| items.iter().all(|item| item["runtimeStatus"] == "disabled"))
 }
 
-fn spawn(binary: &Path, path: &Path, restricted: bool) -> Result<tokio::process::Child> {
+fn spawn(binary: &Path, path: &Path, restricted: bool) -> Result<(tokio::process::Child, String)> {
+    let expected = checked_version(binary)?;
     let mut cmd = Command::new(binary);
     cmd.arg("app-server");
     if restricted {
@@ -252,6 +283,7 @@ fn spawn(binary: &Path, path: &Path, restricted: bool) -> Result<tokio::process:
         .process_group(0)
         .kill_on_drop(true)
         .spawn()
+        .map(|child| (child, expected))
         .map_err(error)
 }
 // Startup and account reads never authorize tools or start a model turn.
@@ -275,6 +307,7 @@ async fn reply(reader: &mut BufReader<ChildStdout>, id: i32) -> Result<Value> {
     }
 }
 async fn handshake(
+    expected: &str,
     path: &Path,
     pipe: &mut ChildStdin,
     reader: &mut BufReader<ChildStdout>,
@@ -284,7 +317,7 @@ async fn handshake(
     let version = reply(reader, 1).await?;
     if !version["userAgent"]
         .as_str()
-        .is_some_and(|s| s.starts_with(&format!("cadence/{VERSION} ")))
+        .is_some_and(|s| s.starts_with(&format!("cadence/{expected} ")))
     {
         return Err("Unexpected Codex version.".into());
     }
@@ -321,16 +354,13 @@ async fn handshake(
 }
 
 pub async fn models(binary: &Path) -> Result<Value> {
-    if !verified(binary) {
-        return Err("Codex changed. Repeat the privacy check.".into());
-    }
     let tmp = tempfile::tempdir().map_err(error)?;
     let path = tmp.path().canonicalize().map_err(error)?;
-    let mut child = spawn(binary, &path, true)?;
+    let (mut child, expected) = spawn(binary, &path, true)?;
     let mut pipe = child.stdin.take().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap());
     let result=timeout(Duration::from_secs(20),async {
-        handshake(&path,&mut pipe,&mut reader,true).await?;
+        handshake(&expected,&path,&mut pipe,&mut reader,true).await?;
         let mut models=vec![];
         let mut cursor=Value::Null;
         for id in 6..16 {
@@ -353,11 +383,11 @@ pub async fn models(binary: &Path) -> Result<Value> {
 pub async fn refresh_limits(binary: &Path, db: &Mutex<Db>) -> Result<()> {
     let tmp = tempfile::tempdir().map_err(error)?;
     let path = tmp.path().canonicalize().map_err(error)?;
-    let mut child = spawn(binary, &path, true)?;
+    let (mut child, expected) = spawn(binary, &path, true)?;
     let mut pipe = child.stdin.take().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap());
     let result=timeout(Duration::from_secs(20),async {
-        let (owner,_)=handshake(&path,&mut pipe,&mut reader,true).await?;
+        let (owner,_)=handshake(&expected,&path,&mut pipe,&mut reader,true).await?;
         db.lock().unwrap().account(&owner).map_err(error)?;
         if owner.is_empty(){return Err("Sign in to Codex with a supported account to see usage.".to_string())}
         write(&mut pipe,json!({"method":"account/rateLimits/read","id":6,"params":{"excludeResetCreditDetails":true}})).await?;
@@ -409,13 +439,13 @@ impl Session<'_> {
         rx: mpsc::UnboundedReceiver<Input>,
     ) -> Result<&'static str> {
         let task = self.db(|d| d.task(self.id))?;
-        let read_only = self.review || task.mode == "read-only";
-        let mut child = spawn(binary, path, read_only)?;
+        let restricted = self.review || matches!(task.mode.as_str(), "read-only" | "auto");
+        let (mut child, expected) = spawn(binary, path, restricted)?;
         let pid = child.id().ok_or("No process identity")?;
         let pipe = child.stdin.take().unwrap();
         let reader = BufReader::new(child.stdout.take().unwrap());
         let result = self
-            .protocol(pid, path, goal, rx, task, (pipe, reader))
+            .protocol((pid, &expected), path, goal, rx, task, (pipe, reader))
             .await;
         // Only signal the process group while we still hold its unreaped leader.
         if !matches!(result, Ok("Finished")) {
@@ -434,7 +464,7 @@ impl Session<'_> {
 
     async fn protocol(
         &self,
-        pid: u32,
+        (pid, expected): (u32, &str),
         path: &Path,
         goal: &str,
         mut rx: mpsc::UnboundedReceiver<Input>,
@@ -444,7 +474,7 @@ impl Session<'_> {
         let mut bytes = Vec::new();
 
         crate::recovery::register(&self.db.lock().unwrap(), self.id, pid)?;
-        let read_only = self.review || task.mode == "read-only";
+        let restricted = self.review || matches!(task.mode.as_str(), "read-only" | "auto");
         let previous = if self.review { None } else { task.thread };
         let source = task
             .source_session
@@ -458,10 +488,21 @@ impl Session<'_> {
         let mut seen = std::collections::HashSet::new();
         let (mut owner, overrides) = tokio::select! {
             _=rx.recv()=>return Ok("Stopped"),
-            res=timeout(Duration::from_secs(60),handshake(path,&mut pipe,&mut reader,read_only))=>res.map_err(|_|"Codex startup timed out.")??,
+            res=timeout(Duration::from_secs(60),handshake(expected,path,&mut pipe,&mut reader,restricted))=>res.map_err(|_|"Codex startup timed out.")??,
         };
         self.db(|d| d.account(&owner))?;
-        let mut opts = json!({"cwd":path,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"workspace-write","modelProvider":"openai"});
+        let mode = if self.review {
+            "read-only"
+        } else {
+            task.mode.as_str()
+        };
+        let sandbox = match mode {
+            "read-only" => "read-only",
+            "auto" | "supervised" => "workspace-write",
+            "dangerous" => "danger-full-access",
+            _ => return Err("Unknown Codex permission mode.".into()),
+        };
+        let mut opts = json!({"cwd":path,"approvalPolicy":if mode=="supervised" {"on-request"} else {"never"},"approvalsReviewer":"user","sandbox":sandbox,"modelProvider":"openai"});
         let chosen = task.model.as_ref().filter(|_| task.provider == "codex");
         if let Some(model) = chosen {
             opts["model"] = json!(model);
@@ -473,8 +514,6 @@ impl Session<'_> {
         }
         if let Some(config) = overrides {
             opts["config"] = config;
-            opts["approvalPolicy"] = json!("never");
-            opts["sandbox"] = json!("read-only");
         }
         if self.review {
             opts["ephemeral"] = json!(true);
@@ -524,8 +563,8 @@ impl Session<'_> {
                 match expected {
                     3 | 6 => {
                         if expected == 3 {
-                            if !supervised(res, path, read_only) {
-                                return Err("Codex could not enforce the requested workspace and supervised permissions.".into());
+                            if !permissions_match(res, path, mode) {
+                                return Err("Codex could not enforce the requested workspace and permissions.".into());
                             }
                             if chosen.is_some_and(|m| res["model"].as_str() != Some(m.as_str())) {
                                 return Err(
@@ -548,7 +587,7 @@ impl Session<'_> {
                                 return Err("Mismatched Codex session.".into());
                             }
                             thread = Some(id.to_owned());
-                            if read_only {
+                            if restricted {
                                 write(
                                     &mut pipe,
                                     json!({"method":"mcpServerStatus/list","id":6,
@@ -602,7 +641,11 @@ impl Session<'_> {
             let method = value["method"].as_str().unwrap_or("");
             let ours = thread.is_some() && p["threadId"].as_str() == thread.as_deref();
             if value.get("id").is_some() {
-                if !read_only && ours && turn.is_some() && p["turnId"].as_str() == turn.as_deref() {
+                if mode == "supervised"
+                    && ours
+                    && turn.is_some()
+                    && p["turnId"].as_str() == turn.as_deref()
+                {
                     if let Some(req) = request(&value) {
                         if pending.values().any(|id| id == &value["id"]) {
                             return Err("Duplicate approval id".into());
@@ -764,6 +807,21 @@ impl Session<'_> {
 mod tests {
     use super::*;
     #[test]
+    fn verify_the_selected_sandbox_before_sending() {
+        let path = Path::new("/task");
+        let mut opts = json!({"cwd":path,"modelProvider":"openai","approvalPolicy":"never","approvalsReviewer":"user","sandbox":{"type":"workspaceWrite","networkAccess":false,"writableRoots":[]}});
+        assert!(permissions_match(&opts, path, "auto"));
+        assert!(!permissions_match(&opts, path, "supervised"));
+        opts["sandbox"]["networkAccess"] = json!(true);
+        assert!(!permissions_match(&opts, path, "auto"));
+        opts["sandbox"] = json!({"type":"dangerFullAccess"});
+        assert!(permissions_match(&opts, path, "dangerous"));
+        for mode in ["supervised", "auto", "read-only", "unknown"] {
+            assert!(!permissions_match(&opts, path, mode));
+        }
+    }
+
+    #[test]
     fn read_only_requires_verified_extension_and_mcp_isolation() {
         let mut settings = json!({"features":{"plugins":false,"hooks":false,"apps":false},
             "mcp_servers":{"sample":{"command":"helper","env":{"SECRET":"do not forward"}}}});
@@ -833,6 +891,13 @@ mod tests {
                 .unwrap()
                 .prepare(id, "repo", "abc", id, 100)
                 .unwrap();
+            if matches!(id, "auto" | "dangerous") {
+                db.lock()
+                    .unwrap()
+                    .0
+                    .execute("UPDATE tasks SET mode_override=?1 WHERE id=?1", [id])
+                    .unwrap();
+            }
             if id == "decline" {
                 db.lock()
                     .unwrap()
@@ -896,7 +961,25 @@ mod tests {
             assert_eq!(d.task(id).unwrap().tokens, Some(15));
             assert_eq!(d.messages(id, None).unwrap()[0].body, id);
         }
+        for mode in ["auto", "dangerous"] {
+            assert_eq!(
+                timeout(Duration::from_secs(5), test(mode))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                "Finished"
+            );
+            assert!(live.lock().unwrap()[mode].requests.is_empty());
+        }
         assert!(test("malformed").await.is_err());
+        db.lock()
+            .unwrap()
+            .0
+            .execute(
+                "UPDATE tasks SET mode_override='dangerous' WHERE id='accept'",
+                [],
+            )
+            .unwrap();
         refresh_limits(&fixture, &db).await.unwrap();
         assert_eq!(db.lock().unwrap().resets().unwrap(), Some(2));
         let (tx, rx) = mpsc::unbounded_channel();

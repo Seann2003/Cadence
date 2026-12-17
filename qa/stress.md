@@ -16,4 +16,16 @@ The [test](../src-tauri/src/stress_qa.rs) creates two temporary Git repositories
 - A temporary SQLite trigger recorded ten distinct provider launches across twelve admitted runs including the two cancellations. Peak registered providers reached two globally and one in the capped project.
 - Each task produced one assistant reply and counted 15 synthetic tokens. Both slots returned, all ten process groups exited and all persisted process identities cleared.
 
-This covers simultaneous queued work with two active agents. Native tray interaction, paid model behavior, post-crash detached processes and memory use are separate checks.
+This covers simultaneous queued work with two active agents. Native tray interaction, paid model behavior, and memory use are separate checks.
+
+## Recovery and slot accounting
+
+Run the [restart tests](../src-tauri/src/scheduling.rs) alongside the ten-task test.
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml --release --offline --locked scheduling::tests
+```
+
+The test reopens a temporary database while two real process groups survive. Both occupy slots. One leader then exits while its helper stays alive. Repeated recovery checks keep that slot reserved and block changes to the global limit. When the second group exits, its slot goes to the first eligible task in submission order. The first project remains capped until the helper exits. A failed workspace preparation with no process evidence consumes no slot.
+
+The second test reopens a database with two unregistered launches and a one-slot limit. Both hold capacity until their saved boot markers differ from the current boot. Releasing only one leaves the queue blocked. This simulates a crash between launch and process registration. Without a process ID, the supervisor cannot rule out a running child during the same boot.

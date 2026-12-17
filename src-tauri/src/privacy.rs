@@ -154,8 +154,8 @@ pub async fn connections(state: State<'_, Shared>) -> Result<Observation> {
     let leaders = candidates(&state.db.lock().unwrap())?;
     observe(
         &leaders,
-        state.cli.as_deref().ok(),
-        state.claude.as_deref().ok(),
+        state.binary("codex").as_deref().ok(),
+        state.binary("claude").as_deref().ok(),
     )
     .await
 }

@@ -66,7 +66,7 @@ async fn independent_reviews() -> Result<()> {
     let state = Arc::new(Desktop::open(dir.path().join("app"))?);
     let repo = projects::test_repository(dir.path());
     register(&state, &repo)?;
-    let binary = state.cli.clone()?;
+    let binary = state.binary("codex")?;
     provider::refresh_limits(&binary, &state.db).await?;
     let catalog = models::parse("codex", &provider::models(&binary).await?)?;
     let choice = serde_json::from_value(json!({

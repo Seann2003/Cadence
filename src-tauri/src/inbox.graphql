@@ -1,0 +1,25 @@
+query Inbox($owner: String!, $name: String!, $pullStates: [PullRequestState!], $issueStates: [IssueState!], $after: String, $pulls: Boolean!, $issues: Boolean!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 50, after: $after, states: $pullStates, orderBy: {field: UPDATED_AT, direction: DESC}) @include(if: $pulls) {
+      totalCount
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title state updatedAt isDraft mergeable reviewDecision
+        author { login }
+        assignees(first: 100) { nodes { login } }
+        reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      }
+    }
+    issues(first: 50, after: $after, states: $issueStates, orderBy: {field: UPDATED_AT, direction: DESC}) @include(if: $issues) {
+      totalCount
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title state updatedAt
+        author { login }
+        assignees(first: 100) { nodes { login } }
+      }
+    }
+  }
+}

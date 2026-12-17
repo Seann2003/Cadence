@@ -85,11 +85,16 @@ def expect(uid, allow):
 
 ask("unsupported", "Bash")
 expect("unsupported", False)
-if not readonly:
+if goal == "auto":
+    operation["file_path"] = str(Path.cwd() / ".env")
+    ask("sensitive", "Write")
+    expect("sensitive", False)
+    operation["file_path"] = str(Path.cwd() / "file")
+elif not readonly:
     ask("stale", "Write")
     send(type="control_cancel_request", request_id="stale")
 ask("active", "Write")
-expect("active", goal == "accept")
+expect("active", goal in ("accept", "auto"))
 send(type="result", session_id="wrong" if goal == "wrong-session" else sid,
      subtype="success", is_error=False, result=goal,
      usage=dict(input_tokens=10, output_tokens=4, cache_read_input_tokens=3,

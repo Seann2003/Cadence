@@ -285,3 +285,31 @@
     grid-template-columns: 42px minmax(0, 1.5fr) minmax(0, 1fr);
   }
 }
+.tools .footMode {
+  flex: none;
+  height: 33px;
+  font-size: 14px;
+}
+.tools .footMode svg:last-child {
+  width: 13px;
+}
+.tools .modelTrigger {
+  max-width: 46%;
+}
+.tools .modelTrigger .clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 920px) {
+  .tools .modelTrigger .effort,
+  .tools .footMode svg:last-child {
+    display: none;
+  }
+  .tools .modelTrigger {
+    max-width: 35%;
+  }
+  .tools .footMode {
+    font-size: 13px;
+    padding: 3px;
+  }
+}

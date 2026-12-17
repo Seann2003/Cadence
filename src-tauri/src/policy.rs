@@ -23,8 +23,8 @@ pub struct Policy {
 
 pub fn validate_mode(mode: &str) -> Result<()> {
     match mode {
-        "read-only" | "supervised" => Ok(()),
-        _ => Err("Choose supervised or read-only permissions.".into()),
+        "read-only" | "supervised" | "auto" | "dangerous" => Ok(()),
+        _ => Err("Unknown task permission mode.".into()),
     }
 }
 
@@ -82,7 +82,9 @@ pub fn current(db: &Db, repo: &str) -> Result<Policy> {
 }
 
 pub fn save(db: &Db, repo: &str, p: &Policy, approve_setup: bool) -> Result<()> {
-    validate_mode(&p.mode)?;
+    if !matches!(p.mode.as_str(), "supervised" | "read-only") {
+        return Err("Choose supervised or read-only as the project default.".into());
+    }
     let old = current(db, repo)?;
     if old.identity.starts_with("folder/") && !p.setup.is_empty() {
         return Err("Setup requires an isolated worktree.".into());
@@ -106,8 +108,8 @@ pub fn save(db: &Db, repo: &str, p: &Policy, approve_setup: bool) -> Result<()> 
         && db
             .0
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM tasks WHERE repo=? AND status IN
-          ('Queued','Starting','Running','Approval','Stopping','Detached','Check workspace'))",
+                "SELECT EXISTS(SELECT 1 FROM occupied_slots WHERE repo=?1)
+                     OR EXISTS(SELECT 1 FROM tasks WHERE repo=?1 AND status='Queued')",
                 [repo],
                 |r| r.get::<_, bool>(0),
             )
@@ -304,8 +306,14 @@ mod tests {
         p.cross_review = false;
         save(&db, repo, &p, false).unwrap();
         assert!(!stored(&db, repo).unwrap().unwrap().cross_review);
-        db.status("a", "Finished").unwrap();
+        db.status("a", "Check workspace").unwrap();
         p.concurrency = None;
+        db.0.execute("UPDATE tasks SET process_stamp='unknown' WHERE id='a'", [])
+            .unwrap();
+        assert!(save(&db, repo, &p, false).is_err());
+        // An interrupted worktree preparation has no process to reserve a slot.
+        db.0.execute("UPDATE tasks SET process_stamp=NULL WHERE id='a'", [])
+            .unwrap();
         save(&db, repo, &p, false).unwrap();
         assert_eq!(current(&db, repo).unwrap(), p);
     }

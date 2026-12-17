@@ -59,7 +59,7 @@ impl Db {
         let version: i32 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 5 {
+        if version > 6 {
             return Err("This database needs a newer Cadence version.".into());
         }
         c.execute_batch(
@@ -127,8 +127,22 @@ impl Db {
               BEGIN UPDATE tasks SET unread=1 WHERE id=new.task; END;
             PRAGMA user_version=5;").map_err(|e|e.to_string())?;
         }
+        if version < 6 {
+            // Widen only the per-task override. Projects cannot silently opt new tasks into bypass.
+            tx.execute_batch("
+                ALTER TABLE tasks RENAME COLUMN mode_override TO previous_mode;
+                ALTER TABLE tasks ADD COLUMN mode_override TEXT CHECK(mode_override IN ('read-only','supervised','auto','dangerous'));
+                UPDATE tasks SET mode_override=previous_mode;
+                ALTER TABLE tasks DROP COLUMN previous_mode;
+                PRAGMA user_version=6;").map_err(crate::err)?;
+        }
         tx.execute_batch(
             "CREATE TEMP TABLE current_account(id INTEGER PRIMARY KEY, owner TEXT NOT NULL,resets INTEGER);
+            CREATE INDEX IF NOT EXISTS runs_by_task ON runs(task);
+            CREATE TEMP VIEW occupied_slots AS SELECT repo,status FROM tasks
+              WHERE status IN ('Starting','Running','Approval','Stopping','Detached')
+                OR (status='Check workspace' AND (pid IS NOT NULL OR process_stamp IS NOT NULL));
+            UPDATE tasks SET running_provider=NULL WHERE status='Interrupted' AND running_provider IS NOT NULL;
             DELETE FROM allowances WHERE reset<=unixepoch();",
         )
         .map_err(|e| e.to_string())?;
@@ -471,7 +485,7 @@ mod tests {
         db.0.execute("UPDATE tasks SET tokens=20", []).unwrap();
         assert!(db.queue("q", "action", "over limit", false).is_err());
         assert!(db.queue("s", "action", "uncertain", false).is_err());
-        db.0.execute_batch("PRAGMA user_version=6").unwrap();
+        db.0.execute_batch("PRAGMA user_version=7").unwrap();
         drop(db);
         assert!(Db::open(&path).is_err());
     }
