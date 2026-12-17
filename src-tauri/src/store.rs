@@ -26,6 +26,8 @@ pub struct Task {
     pub setup_pending: bool,
     pub cleaned: bool,
     pub last_message_id: Option<i64>,
+    pub agent_revision: Option<i64>,
+    pub agent_count: usize,
     pub has_thread: bool,
     pub unread: bool,
     pub branch: Option<String>,
@@ -59,7 +61,7 @@ impl Db {
         let version: i32 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 6 {
+        if version > 7 {
             return Err("This database needs a newer Cadence version.".into());
         }
         c.execute_batch(
@@ -135,6 +137,16 @@ impl Db {
                 UPDATE tasks SET mode_override=previous_mode;
                 ALTER TABLE tasks DROP COLUMN previous_mode;
                 PRAGMA user_version=6;").map_err(crate::err)?;
+        }
+        if version < 7 {
+            tx.execute_batch(
+                "CREATE TABLE agent_activity(
+                task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+                revision INTEGER NOT NULL, agents INTEGER NOT NULL, body TEXT NOT NULL
+            );
+            PRAGMA user_version=7;",
+            )
+            .map_err(crate::err)?;
         }
         tx.execute_batch(
             "CREATE TEMP TABLE current_account(id INTEGER PRIMARY KEY, owner TEXT NOT NULL,resets INTEGER);
@@ -241,13 +253,13 @@ impl Db {
     pub fn task(&self, id: &str) -> Sql<Task> {
         self.0.query_row("SELECT id,tasks.repo,base,title,status,budget,tokens,warned,draft,thread,
             provider,mode_override,coalesce(mode_override,mode,'supervised'),setup_pending,
-            cleaned_source IS NOT NULL,(SELECT max(id) FROM messages WHERE task=tasks.id),thread IS NOT NULL OR source_session IS NOT NULL,local,model,effort,fast,unread,source_session
-            FROM tasks LEFT JOIN project_settings USING(repo) WHERE id=?", [id], |r| Ok(Task {
+            cleaned_source IS NOT NULL,(SELECT max(id) FROM messages WHERE task=tasks.id),thread IS NOT NULL OR source_session IS NOT NULL,local,model,effort,fast,unread,source_session,aa.revision,coalesce(aa.agents,0)
+            FROM tasks LEFT JOIN project_settings USING(repo) LEFT JOIN agent_activity aa ON aa.task=tasks.id WHERE id=?", [id], |r| Ok(Task {
             id:r.get(0)?,repo:r.get(1)?,base:r.get(2)?,title:r.get(3)?,status:r.get(4)?,
             budget:r.get(5)?,tokens:r.get(6)?,warned:r.get(7)?,draft:r.get(8)?,thread:r.get(9)?,
             provider:r.get(10)?,mode_override:r.get(11)?,mode:r.get(12)?,setup_pending:r.get(13)?,
             cleaned:r.get(14)?,last_message_id:r.get(15)?,has_thread:r.get(16)?,local:r.get(17)?,model:r.get(18)?,effort:r.get(19)?,fast:r.get(20)?,
-            unread:r.get(21)?,source_session:r.get(22)?,branch:(!r.get::<_,bool>(17)?).then(||crate::workspace::branch(id))
+            unread:r.get(21)?,source_session:r.get(22)?,agent_revision:r.get(23)?,agent_count:r.get(24)?,branch:(!r.get::<_,bool>(17)?).then(||crate::workspace::branch(id))
         }))
     }
     pub fn local_stamp(&self, repo: &str) -> Sql<Option<String>> {
@@ -335,6 +347,7 @@ impl Db {
             if n == 0 {
                 return Err(rusqlite::Error::QueryReturnedNoRows);
             }
+            tx.execute("DELETE FROM agent_activity WHERE task=?", [id])?;
             tx.execute("INSERT INTO runs VALUES(?,?)", params![action, id])?;
             self.msg(id, if review { "receipt" } else { "user" }, prompt)?;
             tx.commit()?;
@@ -485,7 +498,7 @@ mod tests {
         db.0.execute("UPDATE tasks SET tokens=20", []).unwrap();
         assert!(db.queue("q", "action", "over limit", false).is_err());
         assert!(db.queue("s", "action", "uncertain", false).is_err());
-        db.0.execute_batch("PRAGMA user_version=7").unwrap();
+        db.0.execute_batch("PRAGMA user_version=8").unwrap();
         drop(db);
         assert!(Db::open(&path).is_err());
     }

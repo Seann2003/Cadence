@@ -10,6 +10,8 @@ export type Task = {
   warned: boolean;
   draft: string;
   last_message_id: number | null;
+  agent_count: number;
+  agent_revision: number | null;
   provider: string;
   mode: string;
   mode_override: string | null;

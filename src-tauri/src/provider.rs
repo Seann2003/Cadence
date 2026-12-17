@@ -529,6 +529,8 @@ impl Session<'_> {
             "thread/start"
         };
         write(&mut pipe, json!({"method":method,"id":3,"params":opts})).await?;
+        let mut activity = None::<crate::agents::Activity>;
+        let mut agent_reads = HashMap::<String, String>::new();
         let mut expected = 3;
         loop {
             let value = tokio::select! {
@@ -549,6 +551,17 @@ impl Session<'_> {
             bytes.clear();
             let p = &value["params"];
             if value.get("method").is_none() {
+                // A spawn normally carries only the child ID. Read its name
+                // and role without resuming it or requesting its history.
+                if let Some(child) = value["id"].as_str().and_then(|id| agent_reads.remove(id)) {
+                    let metadata = &value["result"]["thread"];
+                    if let (Some(log), Some(root)) = (&mut activity, thread.as_deref()) {
+                        if metadata["id"] == child {
+                            log.codex_metadata(self, root, metadata)?;
+                        }
+                    }
+                    continue;
+                }
                 if expected == 0 || value["id"] != expected {
                     return Err("Unexpected response from Codex.".into());
                 }
@@ -587,6 +600,11 @@ impl Session<'_> {
                                 return Err("Mismatched Codex session.".into());
                             }
                             thread = Some(id.to_owned());
+                            activity = Some(crate::agents::Activity::start(
+                                self,
+                                "Codex",
+                                &res["model"],
+                            )?);
                             if restricted {
                                 write(
                                     &mut pipe,
@@ -691,6 +709,21 @@ impl Session<'_> {
                 owner.clear();
                 self.db(|d| d.account(""))?;
                 (self.notify)();
+            }
+            if let (Some(log), Some(root), Some(turn_id)) =
+                (&mut activity, thread.as_deref(), turn.as_deref())
+            {
+                log.codex(self, root, turn_id, method, p)?;
+                for child in std::mem::take(&mut log.metadata_requests) {
+                    let id = format!("agent-{child}");
+                    write(
+                        &mut pipe,
+                        json!({"method":"thread/read","id":id,
+                        "params":{"threadId":child,"includeTurns":false}}),
+                    )
+                    .await?;
+                    agent_reads.insert(id, child);
+                }
             }
             if !ours {
                 continue;
@@ -956,9 +989,26 @@ mod tests {
         .unwrap();
         assert_eq!(a.unwrap(), "Finished");
         assert_eq!(b.unwrap(), "Finished");
+        let report = crate::agents::read(&db.lock().unwrap(), "accept")
+            .unwrap()
+            .unwrap();
+        assert_eq!(report["agents"].as_array().unwrap().len(), 2);
+        let child = &report["agents"][1];
+        assert_eq!(child["name"], "Ada");
+        assert_eq!(child["model"], "gpt-test");
+        assert_eq!(child["events"], json!(["explorer", "Read · parser.rs"]));
+        assert_eq!(child["result"], "Code checked");
+        assert_eq!(child["status"], "Completed");
+        for hidden in ["private-child", "unrelated", "do not persist"] {
+            assert!(!report.to_string().contains(hidden));
+        }
+        assert_eq!(db.lock().unwrap().task("decline").unwrap().agent_count, 1);
         for id in ["accept", "decline"] {
             let d = db.lock().unwrap();
-            assert_eq!(d.task(id).unwrap().tokens, Some(15));
+            assert_eq!(
+                d.task(id).unwrap().tokens,
+                Some(if id == "accept" { 24 } else { 15 })
+            );
             assert_eq!(d.messages(id, None).unwrap()[0].body, id);
         }
         for mode in ["auto", "dangerous"] {
@@ -1001,7 +1051,7 @@ mod tests {
         let d = db.lock().unwrap();
         let t = d.task("accept").unwrap();
         assert_eq!(t.thread.as_deref(), Some("thread"));
-        assert_eq!(t.tokens, Some(30));
+        assert_eq!(t.tokens, Some(39));
         assert_eq!(d.messages("accept", None).unwrap()[0].role, "reviewer");
         assert_eq!(d.quotas().unwrap().len(), 2);
     }

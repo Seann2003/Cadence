@@ -44,7 +44,10 @@ const { chromium } = require("playwright"),
         local: false,
       }));
       window.__TAURI_INTERNALS__ = {
-        transformCallback: () => 0,
+        transformCallback: (cb) => {
+          window.onChange = cb;
+          return 0;
+        },
         invoke: async (cmd, body) => {
           const t = state.tasks[0];
           switch (cmd) {
@@ -450,11 +453,46 @@ const { chromium } = require("playwright"),
                     },
                   ]
                 : [];
+            case "agent_activity": {
+              const task = state.tasks.find((r) => r.id === body.id);
+              const done = task.agent_revision > 1;
+              return {
+                provider: task.provider === "claude" ? "Claude" : "Codex",
+                agents: [
+                  {
+                    name: "Lead",
+                    model: "lead",
+                    events: ["Waiting for subagents"],
+                    status: "Running",
+                  },
+                  {
+                    name: "Check retry policy",
+                    model: "test-model",
+                    events: ["Read · retry.ts", "Checking timeout handling"],
+                    status: done ? "Completed" : "Running",
+                    result: done ? "Retries stop after three attempts." : "",
+                  },
+                  {
+                    name: "Run regression tests",
+                    model: "",
+                    events: ["Command failed"],
+                    status: "Failed",
+                  },
+                ],
+              };
+            }
             case "run_task":
               if (body.reviewer) {
                 window.review = body;
                 return;
               }
+              window.allowedAgents = body.allowAgents;
+              t.agent_count = 3;
+              t.agent_revision = 1;
+              window.finishChild = () => {
+                t.agent_revision = 2;
+                window.onChange({ event: "changed" });
+              };
               t.status = "Approval";
               t.last_message_id = 2;
               t.tokens = 18200;
@@ -743,6 +781,21 @@ const { chromium } = require("playwright"),
     await p.getByText("Low Codex allowance").waitFor();
     await p.keyboard.press("Escape");
     await p.locator("#notice").waitFor({ state: "hidden" });
+    const agents = p.getByRole("button", { name: "Agent activity, 3 agents" });
+    const report = p.locator("#agent-report");
+    assert.equal(await p.evaluate(() => window.allowedAgents), false);
+    await agents.click();
+    await report.getByText("Codex").waitFor();
+    await report.getByText("Failed", { exact: true }).waitFor();
+    await report.getByText("Check retry policy").click();
+    await report.getByText("Read · retry.ts").waitFor();
+    await p.evaluate(() => window.finishChild());
+    await report.getByText("Retries stop after three attempts.").waitFor();
+    await report.getByText("Read · retry.ts").waitFor();
+    await shot("agent-activity");
+    await p.keyboard.press("Escape");
+    await report.waitFor({ state: "hidden" });
+    assert.ok(await agents.evaluate((el) => el === document.activeElement));
     await click("Allow once");
     await click("Review changes");
     await p.evaluate(() => document.fonts.ready);
@@ -920,8 +973,27 @@ const { chromium } = require("playwright"),
     await p.getByLabel("Message Claude").fill("Check settings");
     await p.keyboard.press("Enter");
     await p.getByText("npm test", { exact: true }).waitFor();
+    const delegation = dialog.getByRole("checkbox", {
+      name: /Allow Claude subagents/,
+    });
+    assert.equal(await delegation.isChecked(), false);
+    await delegation.check();
     await click("Send to Claude");
     await p.getByText("Allow this file change once?").waitFor();
+    assert.equal(await p.evaluate(() => window.allowedAgents), true);
+    await agents.click();
+    await report.getByText("Claude").waitFor();
+    await report.getByText("Run regression tests").click();
+    await shot("agent-activity-small");
+    assert.ok(
+      await report.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          el.getBoundingClientRect().left >= 0,
+      ),
+    );
+    await p.locator("textarea").click({ position: { x: 12, y: 12 } });
+    await report.waitFor({ state: "hidden" });
     await click("Add project");
     await p.getByRole("option", { name: /New project/ }).click();
     await p.getByLabel("Project name").fill("Notes");

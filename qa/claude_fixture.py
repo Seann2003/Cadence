@@ -54,7 +54,7 @@ elif goal == "malformed":
     print("{", flush=True)
     sys.exit()
 else:
-    assert tools == ["Edit", "Glob", "Grep", "Read", "Write"]
+    assert tools == (["Task"] if goal == "accept" else []) + ["Edit", "Glob", "Grep", "Read", "Write"]
 if goal == "unsafe":
     tools.append("Bash")
 send(type="system", subtype="init", claude_code_version="2.1.346", cwd=os.getcwd(),
@@ -65,6 +65,20 @@ send(type="rate_limit_event", rate_limit_info=dict(rateLimitType="five_hour",
 for _ in range(2):
     send(type="assistant", session_id=sid, message=dict(id="same-message",
          usage=dict(input_tokens=7, output_tokens=1), content=[]))
+if goal == "accept":
+    send(type="system", session_id=sid, subtype="task_started", task_id="private-child",
+         description="Check the parser", task_type="local_agent", subagent_type="Explore",
+         tool_use_id="op", prompt="do not persist prompt")
+    send(type="assistant", session_id=sid, parent_tool_use_id="op", message=dict(
+         id="child-message", model="claude-test", usage=dict(input_tokens=90, output_tokens=7),
+         content=[dict(type="tool_use", name="Read", input=dict(file_path="/private/app/parser.rs")),
+                  dict(type="thinking", thinking="do not persist reasoning")]))
+    send(type="system", subtype="task_progress", task_id="private-child",
+         description="Checking input", session_id=sid)
+    send(type="system", subtype="task_updated", task_id="private-child",
+         patch=dict(status="completed"), session_id=sid)
+    send(type="system", subtype="task_notification", task_id="private-child", status="completed",
+         summary="Checks passed. token=secret-test", session_id=sid)
 operation = dict(file_path=str(Path.cwd() / "file"), content="do not persist tool input")
 
 
@@ -98,4 +112,8 @@ expect("active", goal in ("accept", "auto"))
 send(type="result", session_id="wrong" if goal == "wrong-session" else sid,
      subtype="success", is_error=False, result=goal,
      usage=dict(input_tokens=10, output_tokens=4, cache_read_input_tokens=3,
-                cache_creation_input_tokens=2), modelUsage={"total": 300})
+                cache_creation_input_tokens=2), modelUsage={"total": 300},
+     model_usage_since_last_result=({
+         "lead": dict(inputTokens=10, outputTokens=4, cacheReadInputTokens=3, cacheCreationInputTokens=2),
+         "child": dict(inputTokens=90, outputTokens=7),
+     } if goal == "accept" else {}))

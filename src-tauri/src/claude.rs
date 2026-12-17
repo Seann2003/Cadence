@@ -96,7 +96,23 @@ impl Mode {
         }
     }
 
-    fn command(self, binary: &Path, path: &Path, id: &str, resume: bool, fast: bool) -> Command {
+    fn enabled_tools(self, agents: bool) -> Vec<&'static str> {
+        let mut tools = self.tools().to_vec();
+        if agents && self != Self::Review {
+            tools.insert(0, "Task");
+        }
+        tools
+    }
+
+    fn command(
+        self,
+        binary: &Path,
+        path: &Path,
+        id: &str,
+        resume: bool,
+        fast: bool,
+        agents: bool,
+    ) -> Command {
         // Do not inherit custom endpoints, API keys, exporters or policy overrides.
         // --restricted also ignores user/project/local settings. Managed policy still applies.
         let mut settings = json!({"disableAllHooks":true,"fastMode":fast});
@@ -147,7 +163,7 @@ impl Mode {
                 "--settings",
                 &settings.to_string(),
                 "--tools",
-                &self.tools().join(","),
+                &self.enabled_tools(agents).join(","),
             ]);
         if matches!(self, Self::Supervised | Self::Auto) {
             cmd.args([
@@ -217,10 +233,10 @@ impl Mode {
         }
     }
 
-    fn check_init(self, v: &Value, path: &Path, expected: &str) -> Result<()> {
+    fn check_init(self, v: &Value, path: &Path, expected: &str, agents: bool) -> Result<()> {
         if v["cwd"].as_str() != path.to_str()
             || v["claude_code_version"] != expected
-            || v["tools"] != json!(self.tools())
+            || v["tools"] != json!(self.enabled_tools(agents))
             || v["mcp_servers"] != json!([])
             || v["additional_directories"] != json!([])
             || v["slash_commands"] != json!([])
@@ -241,7 +257,14 @@ async fn probe(binary: &Path, limits: Option<&Mutex<Db>>) -> Result<Value> {
     let dir = tempfile::tempdir().map_err(err)?;
     let cwd = dir.path().canonicalize().map_err(err)?;
     let mut child = Mode::Review
-        .command(binary, &cwd, &Uuid::new_v4().to_string(), false, false)
+        .command(
+            binary,
+            &cwd,
+            &Uuid::new_v4().to_string(),
+            false,
+            false,
+            false,
+        )
         .spawn()
         .map_err(err)?;
     let pid = child.id().ok_or("Missing Claude process identity.")?;
@@ -375,19 +398,52 @@ fn quota_window(key: &str, percent: i64, reset: i64) -> Option<Value> {
 
 // The SDK reports turn usage in "usage". "modelUsage" may include resumed turns.
 fn tokens(usage: &Value) -> Option<i64> {
+    sum_tokens(
+        usage,
+        [
+            "input_tokens",
+            "output_tokens",
+            "cache_creation_input_tokens",
+            "cache_read_input_tokens",
+        ],
+    )
+}
+
+fn sum_tokens(usage: &Value, fields: [&str; 4]) -> Option<i64> {
     let mut total = 0i64;
-    for key in [
-        "input_tokens",
-        "output_tokens",
-        "cache_creation_input_tokens",
-        "cache_read_input_tokens",
-    ] {
-        if key.starts_with("cache_") && usage.get(key).is_none() {
+    for field in fields {
+        if field.starts_with("cache") && usage.get(field).is_none() {
             continue;
         }
-        total = total.checked_add(usage[key].as_i64().filter(|n| *n >= 0)?)?;
+        total = total.checked_add(usage[field].as_i64().filter(|n| *n >= 0)?)?;
     }
     Some(total)
+}
+
+// With subagents, usage can cover just the lead. The per-result model
+// breakdown includes the lead and its helpers, even on a resumed session.
+fn turn_tokens(result: &Value, agents: bool) -> Option<i64> {
+    let lead = tokens(&result["usage"]);
+    if !agents {
+        return lead;
+    }
+    let combined = result["model_usage_since_last_result"]
+        .as_object()
+        .filter(|models| !models.is_empty())
+        .and_then(|models| {
+            models.values().try_fold(0i64, |sum, model| {
+                sum.checked_add(sum_tokens(
+                    model,
+                    [
+                        "inputTokens",
+                        "outputTokens",
+                        "cacheCreationInputTokens",
+                        "cacheReadInputTokens",
+                    ],
+                )?)
+            })
+        });
+    combined.max(lead)
 }
 
 fn safe_target(root: &Path, value: &Value) -> bool {
@@ -477,9 +533,10 @@ pub async fn run(
     path: &Path,
     goal: &str,
     rx: UnboundedReceiver<Input>,
+    agents: bool,
 ) -> Result<&'static str> {
     let expected = GATE.checked_version(binary)?;
-    run_verified(session, binary, path, goal, rx, &expected).await
+    run_verified(session, binary, path, goal, rx, &expected, agents).await
 }
 
 async fn run_verified(
@@ -489,6 +546,7 @@ async fn run_verified(
     goal: &str,
     rx: UnboundedReceiver<Input>,
     expected: &str,
+    agents: bool,
 ) -> Result<&'static str> {
     let task = session.db(|d| d.task(session.id))?;
     let mode = match (session.review, task.mode.as_str()) {
@@ -505,7 +563,7 @@ async fn run_verified(
     Uuid::parse_str(&id).map_err(|_| "Invalid Claude session ID.")?;
     let path = path.canonicalize().map_err(err)?;
     let fast = task.provider == "claude" && task.fast;
-    let mut cmd = mode.command(binary, &path, &id, resume, fast);
+    let mut cmd = mode.command(binary, &path, &id, resume, fast, agents);
     if let Some(source) = task.source_session.filter(|_| !session.review && !resume) {
         let source = Uuid::parse_str(&source).map_err(|_| "Invalid Claude source session.")?;
         cmd.arg("--resume")
@@ -531,6 +589,7 @@ async fn run_verified(
             let reader = BufReader::new(child.stdout.take().unwrap());
             Turn {
                 expected,
+                agents,
                 mode,
                 session,
                 id: &id,
@@ -559,6 +618,7 @@ async fn run_verified(
 }
 
 struct Turn<'a> {
+    agents: bool,
     expected: &'a str,
     mode: Mode,
     session: &'a Session<'a>,
@@ -584,6 +644,7 @@ impl Turn<'_> {
         session.db(|d| d.claude_account(&owner))?;
         write(&mut pipe,json!({"type":"user","message":{"role":"user","content":goal},"parent_tool_use_id":null,"session_id":self.id})).await?;
         let mut bytes = vec![];
+        let mut activity = None::<crate::agents::Activity>;
         let mut ready = false;
         let mut pending = HashMap::<String, (String, Value)>::new();
         let mut seen = HashSet::new();
@@ -632,12 +693,27 @@ impl Turn<'_> {
             if v.get("session_id").is_some() && v["session_id"] != self.id {
                 return Err("Mismatched Claude session.".into());
             }
+            if let Some(log) = &mut activity {
+                log.claude(session, &v)?;
+                // Keep child tool calls and context separate from the lead.
+                if v["type"] == "assistant"
+                    && (!v["parent_tool_use_id"].is_null() || !v["agent_id"].is_null())
+                {
+                    continue;
+                }
+            }
             match v["type"].as_str() {
                 Some("system") if v["subtype"] == "init" => {
                     if ready || v["session_id"] != self.id {
                         return Err("Unexpected Claude session.".into());
                     }
-                    self.mode.check_init(&v, self.path, self.expected)?;
+                    self.mode
+                        .check_init(&v, self.path, self.expected, self.agents)?;
+                    activity = Some(crate::agents::Activity::start(
+                        session,
+                        "Claude",
+                        &v["model"],
+                    )?);
                     if !session.review {
                         session.db(|d| {
                             d.0.execute(
@@ -739,9 +815,16 @@ impl Turn<'_> {
                     if !ready || v["session_id"] != self.id || !pending.is_empty() {
                         return Err("Unexpected Claude result.".into());
                     }
-                    if let Some(n) = tokens(&v["usage"]) {
+                    if let Some(n) = turn_tokens(&v, self.agents) {
                         let last = last_request.as_ref().map(|(model, last)| {
-                            (model.as_str(), if counted.len() == 1 { n } else { *last })
+                            (
+                                model.as_str(),
+                                if counted.len() == 1 && !self.agents {
+                                    n
+                                } else {
+                                    *last
+                                },
+                            )
                         });
                         update_tokens(n, Some((&v, last)))?;
                     }
@@ -784,7 +867,7 @@ mod tests {
             Mode::Auto,
             Mode::Dangerous,
         ] {
-            let cmd = mode.command(path, path, "abc", false, false);
+            let cmd = mode.command(path, path, "abc", false, false, false);
             let has = |flag: &str| cmd.as_std().get_args().any(|v| v == flag);
             let danger = mode == Mode::Dangerous;
             assert_eq!(mode.tools().contains(&"Bash"), danger);
@@ -962,7 +1045,10 @@ mod tests {
                     }
                 };
                 let result = timeout(Duration::from_secs(10), async {
-                    tokio::join!(run_verified(&s, binary, path, goal, rx, VERSION), answer)
+                    tokio::join!(
+                        run_verified(&s, binary, path, goal, rx, VERSION, goal == "accept"),
+                        answer
+                    )
                 })
                 .await
                 .unwrap();
@@ -991,6 +1077,23 @@ mod tests {
         assert_eq!(a.unwrap(), "Finished");
         assert_eq!(b.unwrap(), "Finished");
         let task = |id: &str| db.lock().unwrap().task(id).unwrap();
+        assert_eq!(task("a").agent_count, 2);
+        assert_eq!(task("b").agent_count, 1);
+        let report = crate::agents::read(&db.lock().unwrap(), "a")
+            .unwrap()
+            .unwrap();
+        let child = &report["agents"][1];
+        assert_eq!(child["name"], "Check the parser");
+        assert_eq!(child["status"], "Completed");
+        assert_eq!(
+            child["events"],
+            json!(["Explore", "Read · parser.rs", "Checking input"])
+        );
+        assert_eq!(child["result"], "Checks passed. [redacted]");
+        assert!(
+            !report.to_string().contains("private")
+                && !report.to_string().contains("do not persist")
+        );
         let first = task("a").thread.unwrap();
         assert_ne!(task("b").thread.unwrap(), first);
         db.lock()
@@ -1019,7 +1122,7 @@ mod tests {
         assert_eq!(turn("c", "auto").await.unwrap(), "Finished");
         assert!(live.lock().unwrap()["c"].requests.is_empty());
         assert_eq!(task("a").thread.unwrap(), first);
-        assert_eq!(task("a").tokens, Some(57));
+        assert_eq!(task("a").tokens, Some(57 + 97));
         assert_eq!(task("b").tokens, Some(19));
         let d = db.lock().unwrap();
         let messages = d.messages("a", None).unwrap();

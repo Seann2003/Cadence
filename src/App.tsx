@@ -67,6 +67,7 @@ import {
 } from "./Settings";
 import { Usage } from "./Usage";
 import { Projects } from "./Projects";
+import { AgentActivity } from "./AgentActivity";
 import { Conversation } from "./Conversation";
 import { useInbox, InboxButtons, WorkspaceInbox, type Source } from "./Inbox";
 import { GitDock, Repository, type Tab } from "./Repository";
@@ -511,9 +512,15 @@ function App() {
       const diff = await invoke<Preview>("changes", { id });
       setPatch(diff);
     });
+  const allowAgents = useRef<HTMLInputElement>(null);
   const run = () =>
     perform(async () => {
-      await invoke("run_task", { id, prompt: pending, action: actionId() });
+      await invoke("run_task", {
+        id,
+        prompt: pending,
+        action: actionId(),
+        allowAgents: isClaude && !!allowAgents.current?.checked,
+      });
       drafts.current.delete(id);
       setDraft("");
       setPages([]);
@@ -745,6 +752,9 @@ function App() {
           <div className="grow" data-tauri-drag-region />
           {task && (
             <>
+              {task.agent_count > 0 && !modal && (
+                <AgentActivity key={task.id} task={task} />
+              )}
               {!task.local && (
                 <button
                   className="changes"
@@ -1856,6 +1866,16 @@ function App() {
               </p>
               {modelSummary}
               <pre className="command">{pending}</pre>
+              {isClaude && (
+                <label className="small">
+                  <input ref={allowAgents} type="checkbox" /> Allow Claude
+                  subagents for this turn
+                  <p>
+                    Subagents share this task’s workspace and can use extra
+                    tokens. They do not take separate Cadence slots.
+                  </p>
+                </label>
+              )}
               <p className={task.mode === "dangerous" ? "red" : ""}>
                 {modeDetails(task.mode, isClaude)}{" "}
                 {task.local

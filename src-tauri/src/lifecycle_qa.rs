@@ -143,13 +143,14 @@ fn exercise(app: &AppHandle) {
         assert_eq!(title.as_deref(), Some("!"));
         assert!(state.busy());
     };
-    let start = || {
+    let start = |goal: &str| {
         run_task(
             app.state(),
             app.clone(),
             id.clone(),
             Uuid::new_v4().to_string(),
-            "decline".into(),
+            goal.into(),
+            None,
             None,
             None,
         )
@@ -190,7 +191,7 @@ fn exercise(app: &AppHandle) {
     println!(
         "PASS: native Git preview included a new task file and unconfirmed bypass was rejected"
     );
-    let key = start();
+    let key = start("activity");
     draft(app.state(), id.clone(), "unsent draft".into()).unwrap();
     close();
     assert_eq!(pending(app, id), key);
@@ -205,6 +206,22 @@ fn exercise(app: &AppHandle) {
             )
     });
     check_dictation(app);
+    until("agent activity after reopen", || {
+        web(
+            app,
+            r#"(() => {
+            const button = document.querySelector('.agentDock > button');
+            if (!button?.textContent.includes('2 agents')) return false;
+            if (button.getAttribute('aria-expanded') === 'false') button.click();
+            const child = document.querySelectorAll('#agent-report .agentRow button')[1];
+            if (!child?.textContent.includes('Ada')) return false;
+            if (child.getAttribute('aria-expanded') === 'false') child.click();
+            const details = document.querySelector('#agent-report .agentRow section')?.textContent;
+            return !!details?.includes('parser.rs') && details.includes('Code checked');
+        })()"#,
+        )
+    });
+    println!("PASS: WebKit restored the subagent activity, file and result");
     assert_eq!(pending(app, id), key);
     assert!(web(app, "(() => { const b = document.querySelector('.request .actions button'); if (b?.textContent.trim() !== 'Deny') return false; b.click(); return true; })()"));
     until("finish with window open", || {
@@ -215,7 +232,8 @@ fn exercise(app: &AppHandle) {
         web(app, "document.querySelector('.request') === null")
     });
     println!("PASS: pending approval and draft survived window destruction, tray reopen and one WebKit response");
-    let next = start();
+    let next = start("decline");
+    assert_eq!(state.task(id).unwrap().agent_count, 1);
     assert_ne!(key, next);
     assert!(respond(app.state(), id.clone(), key, true).is_err());
     close();

@@ -58,6 +58,14 @@ By default, reviews use the builder’s provider in a fresh session. Enable **Al
 
 An optional, explicitly approved shell command runs before the first builder turn in each newly created or restored worktree, including read-only tasks. Setup uses /bin/sh with temporary HOME and TMPDIR and a fixed PATH including Homebrew. Scripts can change across revisions, use the network and access your files. The command is stored locally. Keep secrets out of it. A failure or five-minute timeout preserves the files. **Retry setup** runs only the command.
 
+## Agent activity
+
+Open **Activity** in the task header after the provider starts. When helpers join, the button shows the total agent count, including the lead. Expand a row to see its model, recent actions and any reported result. The panel updates while open. Press Escape to close it.
+
+For Claude, check **Allow Claude subagents for this turn** when confirming a message. This starts unchecked for each turn. For Codex, ask it to delegate in your prompt if the selected model supports subagents. For example, ask it to have one agent inspect the parser and another check its tests. Opening the panel never launches an agent. Helpers share the task’s workspace and slot and can consume extra tokens.
+
+Cadence keeps the current or most recent turn locally, with up to 32 helpers and 20 recent actions per agent. Starting another turn or clearing local history clears the report. Details depend on what the provider reports. **Tracking ended** means the task ended without a final status for that helper. The activity view omits raw tool inputs, command output and private reasoning. Names, progress messages and result excerpts can contain project information. Common credential patterns are redacted.
+
 ## Usage and supervision
 
 - Hover over or focus **Used** at the bottom of the sidebar. Click to pin it. Escape closes it. Switch between used and remaining percentages. The gauge is the selected task and the provider icon represents the tightest reported window for that provider. A dash indicates missing data.

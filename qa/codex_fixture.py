@@ -72,6 +72,30 @@ if goal == "accept" or opts.get("model"):
     assert turn["effort"] == "high"
 send(id=4,result={"turn": {"id":"turn"}})
 base = {"threadId":thread,"turnId":"turn"}
+if goal in ("accept", "activity"):
+    def item(target, item_type, **data):
+        send(method="item/completed", params=dict(threadId=target,turnId="turn",
+             item=dict(id=item_type, type=item_type, **data)))
+    item("stranger", "agentMessage", text="unrelated message")
+    item(thread, "collabAgentToolCall", senderThreadId=thread, tool="spawnAgent",
+         receiverThreadIds=["private-child"], agentsStates={"private-child":{"status":"running"}},
+         model="gpt-test", prompt="do not persist prompt")
+    lookup = json.loads(input())
+    assert lookup["method"] == "thread/read"
+    assert lookup["params"] == dict(threadId="private-child", includeTurns=False)
+    send(id=lookup["id"], result=dict(thread=dict(id="private-child",
+        source=dict(subAgent=dict(thread_spawn=dict(parent_thread_id=thread))),
+        agentNickname="Ada", agentRole="explorer")))
+    for n in [5, 9, 9]:
+        send(method="thread/tokenUsage/updated", params=dict(threadId="private-child",
+             turnId="child-turn", tokenUsage=dict(total=dict(totalTokens=n))))
+    item("private-child", "commandExecution", command="do not persist command", status="completed",
+         commandActions=[dict(type="read", path="/private/app/parser.rs")])
+    item("private-child", "agentMessage", text="Code checked", phase="final_answer")
+    item(thread, "subAgentActivity", agentThreadId="private-child",agentPath="/root/Ada",kind="completed")
+    send(method="turn/completed", params=dict(threadId="private-child",turn=dict(id="turn",status="completed")))
+    if goal == "activity":
+        goal = "decline"
 if goal == "malformed":
     print("bad data", flush=True)
     sys.exit()

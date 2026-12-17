@@ -1,0 +1,90 @@
+.agentDock {
+  position: relative;
+  flex: none;
+}
+.agentDock > button[aria-expanded="true"],
+.agentRow button[aria-expanded="true"] {
+  background: var(--chosen);
+  color: var(--ink);
+}
+.agentDock > button svg:last-child {
+  width: 13px;
+}
+.agentPanel {
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  width: min(370px, calc(100vw - 185px));
+  max-height: min(540px, 72vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  z-index: 10;
+  padding: 6px;
+  background: var(--raised);
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.45;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  box-shadow: 0 10px 38px #0008;
+}
+.agentsHeading {
+  padding: 7px 10px 10px;
+  gap: 7px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--line);
+}
+.agentPanel strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.agentRow button {
+  width: 100%;
+  padding: 8px;
+  text-align: left;
+  align-items: flex-start;
+  color: var(--sub);
+  font: inherit;
+}
+.agentRow button > svg {
+  width: 14px;
+  margin-top: 2px;
+}
+.agentRow button[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.agentRow button > div {
+  flex: 1;
+  min-width: 0;
+}
+.agentRow .push {
+  flex: none;
+  font-size: 12px;
+}
+.agentTitle {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.agentRow section,
+.agentPanel > p {
+  padding: 8px 12px 10px 30px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.agentModel {
+  font: 12px var(--code);
+}
+.agentRow ol {
+  list-style: disc;
+  padding-left: 15px;
+  margin: 5px 0;
+}
+.agentRow li {
+  padding: 2px 0;
+}
+.agentRow p {
+  margin: 5px 0;
+  white-space: pre-wrap;
+  color: var(--ink);
+}
