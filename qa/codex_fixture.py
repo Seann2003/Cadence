@@ -18,7 +18,12 @@ receive("initialize")
 send(id=1, result={"userAgent": "cadence/0.177.4 (fixture)"})
 receive("initialized")
 receive("config/read")
-send(id=2, result={"config": {"analytics": {"enabled": False}, "otel": {
+restricted = "--disable" in sys.argv
+features = {key: not restricted for key in ("hooks", "plugins", "apps")}
+if restricted:
+    for key in features:
+        assert sys.argv[sys.argv.index(key)-1] == "--disable"
+send(id=2, result={"config": {"features": features, "mcp_servers": {"helper": {"enabled": True}}, "analytics": {"enabled": False}, "otel": {
     "exporter": "none", "metrics_exporter": "none", "trace_exporter": "none"}}})
 assert not receive("account/read")["refreshToken"]
 send(id=5,result={"userId":"fixture"})
@@ -28,11 +33,13 @@ if request["method"]=="account/rateLimits/read":
     send(id=6,result={"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":91,"resetsAt":int(time.time())+3600},"secondary":{"usedPercent":40,"resetsAt":int(time.time())+86400}}},"rateLimitResetCredits":{"availableCount":2}})
     assert sys.stdin.read()==""
     sys.exit()
-assert request["method"] in ("thread/start", "thread/resume")
+assert request["method"] in ("thread/start", "thread/resume", "thread/fork")
 opts=request["params"]
 readonly = opts["sandbox"]=="read-only"
 review = opts.get("ephemeral", False)
+assert readonly == restricted
 if readonly:
+    assert opts["config"] == {"mcp_servers": {"helper": {"enabled": False}}}
     assert opts["approvalPolicy"]=="never"
 else:
     assert not review and opts["approvalPolicy"]=="on-request" and opts["sandbox"]=="workspace-write"
@@ -44,9 +51,14 @@ if request["method"] == "thread/resume":
         send(id=3, error={"code": -32602, "message": "This saved session has expired."})
         sys.exit()
     assert opts["threadId"] == thread
-send(id=3, result={**opts, "thread": {"id": thread}, "sandbox": {
+if request["method"] == "thread/fork":
+    assert not review and opts["threadId"] == "external" and opts["excludeTurns"]
+send(id=3, result={**opts, "thread": {"id": thread, "forkedFromId": opts.get("threadId")}, "sandbox": {
     "type": "readOnly" if readonly else "workspaceWrite", "networkAccess": False, "writableRoots": []}})
 send(method="account/rateLimits/updated",params={"rateLimits":{"primary":{"usedPercent":91,"resetsAt":int(time.time())+3600}}})
+if readonly:
+    assert receive("mcpServerStatus/list")["threadId"] == thread
+    send(id=6, result={"data": [{"name": "helper", "runtimeStatus": "disabled"}]})
 turn = receive("turn/start")
 goal = turn["input"][0]["text"]
 if goal == "accept" or opts.get("model"):

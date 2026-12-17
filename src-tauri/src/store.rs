@@ -27,6 +27,10 @@ pub struct Task {
     pub cleaned: bool,
     pub last_message_id: Option<i64>,
     pub has_thread: bool,
+    pub unread: bool,
+    pub branch: Option<String>,
+    #[serde(skip)]
+    pub source_session: Option<String>,
     pub local: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -55,7 +59,7 @@ impl Db {
         let version: i32 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 4 {
+        if version > 5 {
             return Err("This database needs a newer Cadence version.".into());
         }
         c.execute_batch(
@@ -112,6 +116,16 @@ impl Db {
             ALTER TABLE project_settings ADD COLUMN concurrency INTEGER CHECK(concurrency BETWEEN 1 AND 10);
             ALTER TABLE project_settings ADD COLUMN cross_review INTEGER NOT NULL DEFAULT 0;
             PRAGMA user_version=4;").map_err(|e|e.to_string())?;
+        }
+        if version < 5 {
+            tx.execute_batch("
+            ALTER TABLE tasks ADD COLUMN source_session TEXT;
+            CREATE UNIQUE INDEX one_import ON tasks(provider,source_session) WHERE source_session IS NOT NULL;
+            ALTER TABLE tasks ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
+            CREATE TRIGGER unread_reply AFTER INSERT ON messages
+              WHEN new.role IN ('assistant','claude','reviewer','claude_reviewer')
+              BEGIN UPDATE tasks SET unread=1 WHERE id=new.task; END;
+            PRAGMA user_version=5;").map_err(|e|e.to_string())?;
         }
         tx.execute_batch(
             "CREATE TEMP TABLE current_account(id INTEGER PRIMARY KEY, owner TEXT NOT NULL,resets INTEGER);
@@ -213,12 +227,13 @@ impl Db {
     pub fn task(&self, id: &str) -> Sql<Task> {
         self.0.query_row("SELECT id,tasks.repo,base,title,status,budget,tokens,warned,draft,thread,
             provider,mode_override,coalesce(mode_override,mode,'supervised'),setup_pending,
-            cleaned_source IS NOT NULL,(SELECT max(id) FROM messages WHERE task=tasks.id),thread IS NOT NULL,local,model,effort,fast
+            cleaned_source IS NOT NULL,(SELECT max(id) FROM messages WHERE task=tasks.id),thread IS NOT NULL OR source_session IS NOT NULL,local,model,effort,fast,unread,source_session
             FROM tasks LEFT JOIN project_settings USING(repo) WHERE id=?", [id], |r| Ok(Task {
             id:r.get(0)?,repo:r.get(1)?,base:r.get(2)?,title:r.get(3)?,status:r.get(4)?,
             budget:r.get(5)?,tokens:r.get(6)?,warned:r.get(7)?,draft:r.get(8)?,thread:r.get(9)?,
             provider:r.get(10)?,mode_override:r.get(11)?,mode:r.get(12)?,setup_pending:r.get(13)?,
-            cleaned:r.get(14)?,last_message_id:r.get(15)?,has_thread:r.get(16)?,local:r.get(17)?,model:r.get(18)?,effort:r.get(19)?,fast:r.get(20)?
+            cleaned:r.get(14)?,last_message_id:r.get(15)?,has_thread:r.get(16)?,local:r.get(17)?,model:r.get(18)?,effort:r.get(19)?,fast:r.get(20)?,
+            unread:r.get(21)?,source_session:r.get(22)?,branch:(!r.get::<_,bool>(17)?).then(||crate::workspace::branch(id))
         }))
     }
     pub fn local_stamp(&self, repo: &str) -> Sql<Option<String>> {
@@ -234,6 +249,10 @@ impl Db {
         let mut stmt = self.0.prepare("SELECT id FROM tasks ORDER BY rowid DESC")?;
         let rows = stmt.query_map([], |r| self.task(&r.get::<_, String>(0)?))?;
         rows.collect()
+    }
+    pub fn mark_read(&self, id: &str, latest: i64) -> Sql<()> {
+        self.0.execute("UPDATE tasks SET unread=0 WHERE id=?1 AND ?2=(SELECT max(id) FROM messages WHERE task=?1)",params![id,latest])?;
+        Ok(())
     }
     pub fn messages(&self, id: &str, before: Option<i64>) -> Sql<Vec<Message>> {
         let mut statement = self.0.prepare(
@@ -386,6 +405,23 @@ mod tests {
         assert!(db.quotas().unwrap().is_empty());
     }
     #[test]
+    fn unread_only_clears_for_the_latest_rendered_message() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        db.0.execute("INSERT INTO projects VALUES('repo')", [])
+            .unwrap();
+        db.prepare("a", "repo", "abc", "test", 0).unwrap();
+        db.msg("a", "activity", "running").unwrap();
+        assert!(!db.task("a").unwrap().unread);
+        for role in ["assistant", "claude", "reviewer", "claude_reviewer"] {
+            db.msg("a", role, "reply").unwrap();
+            let latest = db.task("a").unwrap().last_message_id.unwrap();
+            db.mark_read("a", latest - 1).unwrap();
+            assert!(db.task("a").unwrap().unread);
+            db.mark_read("a", latest).unwrap();
+            assert!(!db.task("a").unwrap().unread);
+        }
+    }
+    #[test]
     fn search_excludes_deleted_history_and_preserves_project_selection() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("search.sqlite");
@@ -435,7 +471,7 @@ mod tests {
         db.0.execute("UPDATE tasks SET tokens=20", []).unwrap();
         assert!(db.queue("q", "action", "over limit", false).is_err());
         assert!(db.queue("s", "action", "uncertain", false).is_err());
-        db.0.execute_batch("PRAGMA user_version=5").unwrap();
+        db.0.execute_batch("PRAGMA user_version=6").unwrap();
         drop(db);
         assert!(Db::open(&path).is_err());
     }

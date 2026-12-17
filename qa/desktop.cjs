@@ -28,11 +28,58 @@ const { chromium } = require("playwright"),
         claude: "2.1.346",
         policies: {},
       };
+      let enabled = false;
+      const sessions = ["codex", "claude"].map((provider, i) => ({
+        id: "external-" + provider,
+        title: "Continue " + provider + " plan",
+        provider,
+        cwd: "/tmp/Atlas-wt",
+        repo: "/tmp/Atlas-wt",
+        group: "/tmp/Atlas",
+        branch: "feature/sidebar",
+        updated: 1723456789 + i,
+        stamp: "folder",
+        local: false,
+      }));
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 0,
         invoke: async (cmd, body) => {
           const t = state.tasks[0];
           switch (cmd) {
+            case "sidebar":
+              enabled = body.enabled ?? enabled;
+              return {
+                enabled,
+                groups: { "/tmp/Atlas-wt": "/tmp/Atlas" },
+                sessions: enabled ? structuredClone(sessions) : [],
+                warnings: [],
+              };
+            case "resume_session": {
+              const row = body.session;
+              window.resumed = row;
+              sessions.splice(
+                sessions.findIndex((s) => s.id === row.id),
+                1,
+              );
+              state.projects.unshift(row.repo);
+              state.tasks.unshift({
+                ...t,
+                repo: row.repo,
+                id: "imported",
+                provider: row.provider,
+                title: row.title,
+                status: "Ready",
+                local: false,
+                has_thread: true,
+                last_message_id: null,
+                draft: "",
+              });
+              return "imported";
+            }
+            case "mark_read":
+              state.tasks.find((t) => t.id === body.id).unread = false;
+              window.readTask = body.id;
+              return;
             case "connections":
               return {
                 inspected: 1,
@@ -140,6 +187,9 @@ const { chromium } = require("playwright"),
                 mode_override: body.mode,
                 mode:
                   body.mode ?? state.policies[body.repo]?.mode ?? "supervised",
+                branch: state.local_projects.includes(body.repo)
+                  ? null
+                  : "cadence/" + body.id,
                 base: "b63094fd",
                 tokens: null,
                 last_message_id: null,
@@ -210,6 +260,7 @@ const { chromium } = require("playwright"),
               return;
             case "respond":
               state.approvals[t.id] = [];
+              t.unread = true;
               t.status = "Finished";
               t.last_message_id = 6;
               for (const [name, status] of [
@@ -219,7 +270,14 @@ const { chromium } = require("playwright"),
                 ["Export audit log", "Queued"],
                 ["Cache workspace data", "Queued"],
               ])
-                state.tasks.push({ ...t, id: name, title: name, status });
+                state.tasks.push({
+                  ...t,
+                  id: name,
+                  title: name,
+                  status,
+                  branch: "cadence/" + crypto.randomUUID(),
+                  provider: name.startsWith("Add") ? "claude" : "codex",
+                });
               return;
             case "dismiss":
               t.warned = true;
@@ -376,6 +434,7 @@ const { chromium } = require("playwright"),
     await click("Apply to main");
     await p.waitForFunction(() => window.applied?.key === "f".repeat(64));
     await p.waitForSelector(".worklog");
+    await p.waitForFunction(() => window.readTask);
     await shot("finish");
     const usage = p.getByRole("button", { name: "Usage overview" });
     const card = p.locator("#usage-card");
@@ -554,6 +613,51 @@ const { chromium } = require("playwright"),
     await click("Latest");
     await p.getByText("Long message 161", { exact: true }).waitFor();
     assert.equal(await p.locator(".prompt").count(), 60);
+    await p.evaluate(() => {
+      window.long = false;
+    });
+    const rail = p.locator("aside");
+    await p.getByLabel("Message Codex").fill("Notes draft");
+    await rail.getByRole("button", { name: /^All / }).click();
+    await rail.getByText("Retry failed requests").click();
+    await rail.getByText("Summarize notes").click();
+    assert.equal(
+      await p.getByLabel("Message Codex").inputValue(),
+      "Notes draft",
+    );
+    await rail.getByRole("button", { name: /^Needs you/ }).click();
+    await rail.getByText("Update search index").waitFor();
+    assert.equal(await rail.getByText("Summarize notes").count(), 0);
+    await rail.getByRole("button", { name: /^All / }).click();
+    assert.equal(await rail.getByText("Continue claude plan").count(), 0);
+    await click("CLI sessions");
+    await click("Show CLI sessions");
+    const atlas = rail
+      .locator("section")
+      .filter({ has: p.locator('.projectHeading[title="/tmp/Atlas"]') });
+    await atlas.getByText(/Show .* more/).click();
+    await atlas.getByText("Continue claude plan").waitFor();
+    await p.setViewportSize({ width: 1160, height: 780 });
+    await rail.locator(".sessions").evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await shot("unified");
+    await atlas.locator(".projectHeading").click();
+    assert.equal(await rail.getByText("Continue claude plan").count(), 0);
+    await atlas.locator(".projectHeading").click();
+    await atlas.getByText("Continue claude plan").click();
+    await p.keyboard.press("Escape");
+    assert.equal(await p.evaluate(() => window.resumed), undefined);
+    await p.keyboard.press("Meta+k");
+    await p.getByPlaceholder(/Search titles/).fill("Continue claude");
+    await p.getByRole("dialog").getByText("Continue claude plan").click();
+    await click("Resume in Cadence");
+    await p.getByLabel("Message Claude").waitFor();
+    assert.equal(await p.evaluate(() => window.resumed.provider), "claude");
+    await click("CLI sessions");
+    await click("Turn off discovery");
+    assert.equal(await rail.getByText("Continue codex plan").count(), 0);
+    assert.equal(await rail.getByText("Continue claude plan").count(), 1);
     assert.deepEqual(errors, []);
     console.log("Frontend smoke test passed");
   } finally {

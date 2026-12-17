@@ -489,6 +489,12 @@ async fn run_verified(
     let path = path.canonicalize().map_err(err)?;
     let fast = task.provider == "claude" && task.fast;
     let mut cmd = mode.command(binary, &path, &id, resume, fast);
+    if let Some(source) = task.source_session.filter(|_| !session.review && !resume) {
+        let source = Uuid::parse_str(&source).map_err(|_| "Invalid Claude source session.")?;
+        cmd.arg("--resume")
+            .arg(source.to_string())
+            .arg("--fork-session");
+    }
     if task.provider == "claude" {
         if let Some(model) = task.model.as_ref() {
             if model != "default" {
@@ -853,6 +859,14 @@ mod tests {
                     .unwrap();
             }
         }
+        db.lock()
+            .unwrap()
+            .0
+            .execute(
+                "UPDATE tasks SET source_session=? WHERE id='a'",
+                [Uuid::new_v4().to_string()],
+            )
+            .unwrap();
         let turn = |id: &'static str, goal: &'static str| {
             let (tx, rx) = mpsc::unbounded_channel();
             live.lock().unwrap().insert(

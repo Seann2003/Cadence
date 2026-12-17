@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -9,7 +15,7 @@ import {
   IconFolder,
   IconChevronDown,
   IconSearch,
-  IconInbox,
+  IconFilter,
   IconCheck,
   IconAlertCircle,
   IconLoader2,
@@ -41,6 +47,10 @@ import {
   folder,
   usage,
   type Task,
+  type Scope,
+  type SidebarData,
+  type Entry,
+  type ExternalSession,
   type Preview,
   quotaWindow,
   allowanceWarning,
@@ -55,6 +65,7 @@ import { Projects } from "./Projects";
 import { Conversation } from "./Conversation";
 import { Diff } from "./Diff";
 import "./graphite.css";
+import { SessionRow, TaskList, entryKey } from "./Sidebar";
 import { ModelPicker, modelLabel } from "./ModelPicker";
 import { Privacy } from "./Privacy";
 import { Metering, ContextWarning } from "./Metering";
@@ -169,7 +180,16 @@ function App() {
   const [data, setData] = useState(initial),
     [repo, setRepo] = useState<string | null>(null),
     [selected, select] = useState(""),
-    [filter, setFilter] = useState(false);
+    [scope, setScope] = useState<Scope>("all");
+  const [sidebar, setSidebar] = useState<SidebarData>({
+    enabled: false,
+    groups: {},
+    sessions: [],
+    warnings: [],
+  });
+  const [external, setExternal] = useState<ExternalSession>();
+  const scanNumber = useRef(0);
+  const drafts = useRef(new Map<string, string>());
   const [modal, open] = useState(""),
     [error, fail] = useState(""),
     [busy, setBusy] = useState(false),
@@ -238,8 +258,26 @@ function App() {
     task.status !== "Preparing" &&
     !!(isClaude ? data.claude : data.provider);
   const req = id && data.approvals[id]?.[0];
-  const visible = filter ? data.tasks.filter(needs) : here;
+  const attention = data.tasks.filter(needs).length;
+  async function scan(enabled?: boolean) {
+    const n = ++scanNumber.current;
+    const result = await invoke<SidebarData>("sidebar", { enabled });
+    if (n === scanNumber.current) setSidebar(result);
+  }
+  const projectPaths = data === initial ? null : JSON.stringify(data.projects);
+  useEffect(() => {
+    if (projectPaths) scan().catch((e) => fail(String(e)));
+  }, [projectPaths]);
+  useEffect(() => {
+    if (!sidebar.enabled) return;
+    const reload = () => {
+      if (!loading.current) scan().catch((e) => fail(String(e)));
+    };
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, [sidebar.enabled]);
   const close = () => {
+    setExternal(undefined);
     setReviewer("");
     setTarget("");
     open("");
@@ -248,7 +286,7 @@ function App() {
   };
   const change = (path: string, key = "") => {
     setRepo(path);
-    setFilter(false);
+    if (!key) setScope(path ? "project" : "all");
     invoke("select_project", { repo: path }).catch((e) => fail(String(e)));
     select(key);
     setPatch(null);
@@ -352,8 +390,8 @@ function App() {
     window.addEventListener("keydown", keyboard);
     return () => window.removeEventListener("keydown", keyboard);
   }, [modal, project, id, info?.warn, warning, busy, data.projects]);
-  useEffect(() => {
-    setDraft(task?.draft ?? "");
+  useLayoutEffect(() => {
+    setDraft(drafts.current.get(id) ?? task?.draft ?? "");
     setPages([]);
     older(false);
     setMessages([]);
@@ -388,6 +426,29 @@ function App() {
     if (feed.current)
       feed.current.scrollTop = before ? 0 : feed.current.scrollHeight;
   }, [messages.at(-1)?.id, id, req && req.key, patch]);
+  const rendered = messages.at(-1)?.id;
+  useEffect(() => {
+    if (
+      !task?.unread ||
+      !id ||
+      !latest ||
+      rendered !== latest ||
+      before ||
+      patch ||
+      modal
+    )
+      return;
+    const read = () => {
+      if (document.hasFocus() && !document.hidden) {
+        invoke("mark_read", { id, latest })
+          .then(refresh)
+          .catch((e) => fail(String(e)));
+      }
+    };
+    read();
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, [id, task?.unread, latest, rendered, before, patch, modal]);
   const paging = (hasOlder || before) && (
     <div className="line paging">
       {hasOlder && messages.length > 0 && (
@@ -417,6 +478,7 @@ function App() {
   const startProject = async (path: string) => {
     await refresh();
     change(path);
+    setScope("all");
     open("New task");
   };
   const add = (source: string, name: string, input: string) =>
@@ -437,6 +499,7 @@ function App() {
   const run = () =>
     perform(async () => {
       await invoke("run_task", { id, prompt: pending, action: actionId() });
+      drafts.current.delete(id);
       setDraft("");
       setPages([]);
       setPatch(null);
@@ -449,6 +512,7 @@ function App() {
     }
   };
   function editDraft(text: string) {
+    drafts.current.set(id, text);
     setDraft(text);
     invoke("draft", { id, text }).catch((e) => fail(String(e)));
   }
@@ -487,25 +551,22 @@ function App() {
       </button>
     </div>
   );
-  const row = (t: Task) => (
-    <button
-      disabled={busy}
-      key={t.id}
-      className="item list-group-item"
-      aria-current={id === t.id}
-      title={t.title}
-      onClick={() => change(t.repo, t.id)}
-    >
-      <Status t={t} />
-      <span className="grow">
-        <span className="clip">{t.title}</span>
-        <span className="caption">
-          {t.status} ·{" "}
-          {filter || modal ? folder(t.repo) : providerName(t.provider)}
-        </span>
-      </span>
-    </button>
-  );
+  const choose = (row: Entry) => {
+    if ("status" in row) {
+      if (modal) setScope("all");
+      change(row.repo, row.id);
+    } else {
+      setExternal(row);
+      open("Resume CLI session?");
+    }
+  };
+  const resume = (session: ExternalSession) =>
+    perform(async () => {
+      const key = await invoke<string>("resume_session", { session });
+      setScope("all");
+      change(session.repo, key);
+      await scan();
+    });
   return (
     <>
       <aside hidden={focusMode}>
@@ -541,12 +602,29 @@ function App() {
             <IconSearch />
             Search<kbd>⌘ K</kbd>
           </button>
-          <button aria-pressed={filter} onClick={() => setFilter(!filter)}>
-            <IconInbox />
-            Needs you
-            <span className="count badge">
-              {data.tasks.filter(needs).length}
-            </span>
+          <button
+            className="muted"
+            title="CLI sessions"
+            aria-label="CLI sessions"
+            onClick={() => open("CLI sessions")}
+          >
+            <IconTerminal2
+              className={
+                sidebar.warnings.length
+                  ? "amber"
+                  : sidebar.enabled
+                    ? "accent"
+                    : ""
+              }
+            />
+            CLI sessions
+            <kbd>
+              {sidebar.warnings.length
+                ? "!"
+                : sidebar.enabled
+                  ? sidebar.sessions.length
+                  : "Off"}
+            </kbd>
           </button>
         </div>
         <div className="line group">
@@ -557,12 +635,20 @@ function App() {
             onClick={() => open("Projects")}
           >
             <IconFolder />
-            <span className="clip">
-              {filter ? "All projects" : folder(project) || "No project"}
-            </span>
+            <span className="clip">{folder(project) || "No project"}</span>
             <IconChevronDown />
           </button>
-          {project && !filter && (
+          {project && (
+            <button
+              className="ic"
+              aria-pressed={scope === "project"}
+              title="Only this project"
+              onClick={() => setScope(scope === "project" ? "all" : "project")}
+            >
+              <IconFilter />
+            </button>
+          )}
+          {project && (
             <button
               title="Project settings"
               aria-label="Project settings"
@@ -577,18 +663,30 @@ function App() {
             <IconFolderPlus />
           </button>
         </div>
-        <div className="items list-group">
-          {visible.map(row)}
-          {!visible.length && (
-            <p className="hint">
-              {filter
-                ? "Nothing needs attention."
-                : project
-                  ? "Create your first task."
-                  : "Add or choose a project."}
-            </p>
-          )}
+        <div className="scope" role="group" aria-label="Task filters">
+          <button
+            aria-pressed={scope === "all"}
+            onClick={() => setScope("all")}
+          >
+            All <span>{data.tasks.length + sidebar.sessions.length}</span>
+          </button>
+          <button
+            aria-pressed={scope === "needs"}
+            onClick={() => setScope("needs")}
+          >
+            Needs you{" "}
+            <span className={attention ? "amber" : ""}>{attention}</span>
+          </button>
         </div>
+        <TaskList
+          tasks={data.tasks}
+          sidebar={sidebar}
+          project={project}
+          scope={scope}
+          busy={busy}
+          choose={choose}
+          selected={id}
+        />
         {!focusMode && !modal && (
           <Usage data={data} task={task} open={open} refresh={refresh} />
         )}
@@ -787,7 +885,7 @@ function App() {
                     <button
                       className="btn"
                       onClick={() => {
-                        setDraft(task.title);
+                        editDraft(task.title);
                         editor.current?.focus();
                       }}
                     >
@@ -1359,6 +1457,102 @@ function App() {
               }}
             />
           )}
+          {modal === "CLI sessions" && (
+            <>
+              <p>
+                Show local Codex and Claude Code sessions alongside your tasks.
+                Cadence reads the Codex index and parts of Claude logs for
+                titles, folders, branches and dates. Titles may contain private
+                prompts.
+              </p>
+              <p>
+                Discovery runs locally on launch, focus and refresh. Resuming
+                saves a task and a session link. Only a confirmed message starts
+                a provider turn.
+              </p>
+              {sidebar.warnings.map((w) => (
+                <p role="alert" className="amber" key={w}>
+                  {w}
+                </p>
+              ))}
+              {sidebar.enabled && (
+                <p>
+                  {sidebar.sessions.length} available sessions. Turning off
+                  discovery hides CLI history and keeps tasks you already
+                  resumed.
+                </p>
+              )}
+              <div className="line">
+                {sidebar.enabled && (
+                  <button
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => perform(() => scan())}
+                  >
+                    <IconRefresh /> Refresh
+                  </button>
+                )}
+                <button
+                  className={sidebar.enabled ? "btn" : "btn primary"}
+                  disabled={busy}
+                  onClick={() =>
+                    perform(async () => {
+                      await scan(!sidebar.enabled);
+                      setScope("all");
+                      close();
+                    })
+                  }
+                >
+                  {sidebar.enabled ? "Turn off discovery" : "Show CLI sessions"}
+                </button>
+              </div>
+            </>
+          )}
+          {modal === "Resume CLI session?" && external && (
+            <>
+              <p className="sessionInfo">
+                <b>{external.title}</b>
+                <br />
+                {providerName(external.provider)} ·{" "}
+                {new Date(external.updated * 1000).toLocaleString()}
+                <br />
+                <code>{external.cwd}</code>
+                {external.branch && (
+                  <>
+                    <br />
+                    <code>{external.branch}</code>
+                  </>
+                )}
+              </p>
+              {!external.stamp ? (
+                <p className="amber">
+                  The original project folder is missing or unavailable. Restore
+                  it and refresh CLI sessions.
+                </p>
+              ) : (
+                <>
+                  <p className="sessionInfo">
+                    Only continue if you trust <code>{external.repo}</code>.{" "}
+                    {external.local
+                      ? "This task works directly in the original folder."
+                      : "Cadence creates a worktree from the current commit. Uncommitted files stay behind."}
+                  </p>
+                  <p>
+                    The first message you confirm will continue a copy of the
+                    session with {providerName(external.provider)}. The original
+                    stays intact. Earlier messages remain in the CLI.
+                  </p>
+                  <button
+                    className="btn primary"
+                    disabled={busy}
+                    onClick={() => resume(external)}
+                  >
+                    Resume in Cadence
+                  </button>
+                </>
+              )}
+            </>
+          )}
           {modal === "Search tasks" && (
             <>
               <input
@@ -1369,15 +1563,31 @@ function App() {
                 onChange={(e) => query(e.target.value)}
               />
               <div className="items list-group">
-                {data.tasks
+                {[...data.tasks, ...sidebar.sessions]
                   .filter(
                     (t) =>
-                      matches.includes(t.id) ||
-                      (t.title + " " + t.repo)
+                      ("status" in t && matches.includes(t.id)) ||
+                      [
+                        t.title,
+                        t.repo,
+                        t.branch,
+                        t.provider,
+                        "cwd" in t ? t.cwd : "",
+                      ]
+                        .join(" ")
                         .toLowerCase()
                         .includes(search.toLowerCase()),
                   )
-                  .map(row)}
+                  .map((row) => (
+                    <SessionRow
+                      row={row}
+                      key={entryKey(row)}
+                      selected={id}
+                      busy={busy}
+                      choose={choose}
+                      search
+                    />
+                  ))}
               </div>
             </>
           )}
@@ -1400,7 +1610,7 @@ function App() {
                       budget: limit,
                     },
                   });
-                  setFilter(false);
+                  if (scope === "needs") setScope("all");
                   setLimit(0);
                   change(path, key);
                 });
@@ -1582,6 +1792,7 @@ function App() {
                   perform(async () => {
                     await invoke("erase", { id });
                     setPatch(null);
+                    drafts.current.delete(id);
                     setDraft("");
                     setMessages([]);
                     setPages([]);

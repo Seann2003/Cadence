@@ -98,7 +98,7 @@ pub struct Choice {
     effort: Option<String>,
     fast: bool,
 }
-fn select(db: &Db, id: &str, c: &Choice, models: &[Model]) -> Result<()> {
+pub(crate) fn select(db: &Db, id: &str, c: &Choice, models: &[Model]) -> Result<()> {
     let item = models
         .iter()
         .find(|m| m.id == c.model)

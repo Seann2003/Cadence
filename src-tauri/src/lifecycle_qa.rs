@@ -1,0 +1,184 @@
+//! Main-thread macOS test. Only linked with cfg(test), never in Cadence.app.
+use super::*;
+use std::{
+    sync::mpsc::sync_channel,
+    thread,
+    time::{Duration, Instant},
+};
+
+struct Scenario {
+    dir: Mutex<Option<tempfile::TempDir>>,
+    id: String,
+}
+
+pub fn context(mut ctx: tauri::Context<tauri::Wry>) -> tauri::Context<tauri::Wry> {
+    let config = ctx.config_mut();
+    config.identifier = "local.cadence.lifecycle".into();
+    config.app.windows[0].visible = false;
+    config.app.windows[0].focus = false;
+    config.app.windows[0].incognito = true;
+    ctx
+}
+
+pub fn setup(app: &mut tauri::App) -> Desktop {
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut state = Desktop::open(root.join("app")).unwrap();
+    state.cli = Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../qa/codex_fixture.py"));
+    state.claude = Err("Disabled for lifecycle test".into());
+    let repo = projects::create(&root, "empty", "new", "").unwrap();
+    register(&state, &repo).unwrap();
+    let id = prepare_task(
+        &state,
+        NewTask {
+            repo,
+            id: Uuid::new_v4().to_string(),
+            title: "Lifecycle test".into(),
+            budget: 0,
+            provider: "codex".into(),
+            mode: None,
+        },
+    )
+    .unwrap();
+    app.manage(Scenario {
+        dir: Mutex::new(Some(dir)),
+        id,
+    });
+    state
+}
+
+fn until(what: &str, mut ready: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !ready() {
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "Timed out waiting for {what}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+// Inspect only the test WebView. No Accessibility permission or synthetic system input.
+fn web(app: &AppHandle, js: &str) -> bool {
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    let (tx, rx) = sync_channel(1);
+    window
+        .eval_with_callback(js, move |result| {
+            let _ = tx.send(result);
+        })
+        .unwrap();
+    // Wry queues scripts without their callbacks until the first navigation.
+    rx.recv_timeout(Duration::from_secs(3)).as_deref() == Ok("true")
+}
+
+fn pending(app: &AppHandle, id: &str) -> String {
+    let state = app.state::<Shared>();
+    let live = state.live.lock().unwrap();
+    let requests = &live[id].requests;
+    assert_eq!(requests.len(), 1);
+    requests[0].key.clone()
+}
+
+fn exercise(app: &AppHandle) {
+    let id = &app.state::<Scenario>().id;
+    let state = app.state::<Shared>();
+    let one = "document.querySelectorAll('.request .actions button').length === 2 && document.querySelector('.request').textContent.includes('echo test')";
+    let close = || {
+        app.get_webview_window("main").unwrap().close().unwrap();
+        until("window destruction", || {
+            app.get_webview_window("main").is_none()
+        });
+        let title = app
+            .tray_by_id("cadence")
+            .unwrap()
+            .with_inner_tray_icon(|icon| {
+                let mtm = objc2::MainThreadMarker::new().unwrap();
+                icon.ns_status_item()?
+                    .button(mtm)
+                    .map(|b| b.title().to_string())
+            })
+            .unwrap();
+        assert_eq!(title.as_deref(), Some("!"));
+        assert!(state.busy());
+    };
+    let start = || {
+        run_task(
+            app.state(),
+            app.clone(),
+            id.clone(),
+            Uuid::new_v4().to_string(),
+            "decline".into(),
+            None,
+            None,
+        )
+        .unwrap();
+        until("one approval in WebKit", || web(app, one));
+        pending(app, id)
+    };
+    let key = start();
+    draft(app.state(), id.clone(), "unsent draft".into()).unwrap();
+    close();
+    assert_eq!(pending(app, id), key);
+    let handle = app.clone();
+    app.run_on_main_thread(move || tray_action(&handle, "open"))
+        .unwrap();
+    until("restored approval and draft", || {
+        web(app, one)
+            && web(
+                app,
+                "document.querySelector('textarea')?.value === 'unsent draft'",
+            )
+    });
+    assert_eq!(pending(app, id), key);
+    assert!(web(app, "(() => { const b = document.querySelector('.request .actions button'); if (b?.textContent.trim() !== 'Deny') return false; b.click(); return true; })()"));
+    until("finish with window open", || {
+        !state.busy() && state.task(id).unwrap().status == "Finished"
+    });
+    assert!(respond(app.state(), id.clone(), key.clone(), true).is_err());
+    until("approval removed", || {
+        web(app, "document.querySelector('.request') === null")
+    });
+    println!("PASS: pending approval and draft survived window destruction, tray reopen and one WebKit response");
+    let next = start();
+    assert_ne!(key, next);
+    assert!(respond(app.state(), id.clone(), key, true).is_err());
+    close();
+    respond(app.state(), id.clone(), next, false).unwrap();
+    // The real run completion callback must now exit the app on its own.
+}
+
+pub fn start(app: AppHandle) {
+    thread::spawn(|| {
+        thread::sleep(Duration::from_secs(65));
+        eprintln!("Native lifecycle test did not exit");
+        std::process::exit(1);
+    });
+    thread::spawn(move || {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&app))).is_err() {
+            drop(app.state::<Scenario>().dir.lock().unwrap().take());
+            std::process::exit(1);
+        }
+    });
+}
+
+pub fn verify_exit(app: &AppHandle) {
+    let scenario = app.state::<Scenario>();
+    let state = app.state::<Shared>();
+    assert!(!state.busy());
+    assert!(app.get_webview_window("main").is_none());
+    assert_eq!(state.task(&scenario.id).unwrap().status, "Finished");
+    let db = state.db.lock().unwrap();
+    let rows = db.messages(&scenario.id, None).unwrap();
+    assert_eq!(
+        rows.iter()
+            .filter(|m| m.role == "assistant" && m.body == "decline")
+            .count(),
+        2
+    );
+    let dir = scenario.dir.lock().unwrap().take().unwrap();
+    assert!(dir.path().join("app/cadence.sqlite").exists());
+    println!("PASS: both results persisted and closed app exited automatically");
+}

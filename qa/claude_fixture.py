@@ -22,7 +22,10 @@ assert os.environ["OTEL_SDK_DISABLED"] == "true"
 for key in ["LOGS", "TRACES", "METRICS"]:
     assert os.environ[f"OTEL_{key}_EXPORTER"] == "none"
 assert json.loads(option("--settings"))["permissions"]["ask"] == ["Edit", "Write"]
-sid = option("--resume" if "--resume" in sys.argv else "--session-id")
+fork = "--fork-session" in sys.argv
+sid = option("--session-id" if "--session-id" in sys.argv else "--resume")
+if fork:
+    assert option("--resume") != sid
 readonly = option("--permission-mode") == "dontAsk"
 permission = "dontAsk" if readonly else "default"
 tools = list(filter(None, option("--tools").split(",")))
@@ -41,6 +44,7 @@ send(type="control_response", response=dict(
 prompt = json.loads(input())
 assert prompt["session_id"] == sid
 goal = prompt["message"]["content"]
+assert fork == (goal == "accept")
 if goal == "review":
     assert tools == [] and "--no-session-persistence" in sys.argv and "--session-id" in sys.argv
 elif goal == "resume":

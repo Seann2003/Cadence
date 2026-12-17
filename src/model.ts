@@ -16,6 +16,8 @@ export type Task = {
   setup_pending: boolean;
   cleaned: boolean;
   has_thread: boolean;
+  branch: string | null;
+  unread: boolean;
   model: string | null;
   effort: string | null;
   fast: boolean;
@@ -133,4 +135,55 @@ export function resetIn(reset: number, now: number) {
     );
   const hours = Math.floor((mins % 1440) / 60);
   return Math.floor(mins / 1440) + "d" + (hours ? " " + hours + "h" : "");
+}
+
+export type ExternalSession = {
+  provider: string;
+  id: string;
+  cwd: string;
+  repo: string;
+  group: string;
+  title: string;
+  branch: string;
+  local: boolean;
+  updated: number;
+  stamp: string | null;
+};
+export type SidebarData = {
+  enabled: boolean;
+  groups: Record<string, string>;
+  sessions: ExternalSession[];
+  warnings: string[];
+};
+export type Scope = "all" | "needs" | "project";
+export type Entry = Task | ExternalSession;
+
+export function groupedTasks(
+  tasks: Task[],
+  sidebar: SidebarData,
+  scope: Scope,
+  project: string,
+) {
+  const groups = new Map<string, Entry[]>();
+  const current = sidebar.groups[project] ?? project;
+  function add(group: string, row: Entry) {
+    if (scope === "project" && group !== current) return;
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group)!.push(row);
+  }
+  for (const task of tasks) {
+    if (scope !== "needs" || needs(task))
+      add(sidebar.groups[task.repo] ?? task.repo, task);
+  }
+  if (scope !== "needs") for (const s of sidebar.sessions) add(s.group, s);
+  return groups;
+}
+
+export function compactRows(rows: Entry[], selected?: string) {
+  return rows.filter(
+    (row, i) =>
+      i < 4 ||
+      ("status" in row &&
+        (row.id === selected || row.unread || active(row) || needs(row))),
+  );
 }

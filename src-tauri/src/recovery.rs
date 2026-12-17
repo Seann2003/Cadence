@@ -100,6 +100,18 @@ pub fn group_gone(pid: u32) -> bool {
     i32::try_from(pid).is_ok_and(|pid| pid > 1 && absent(-pid) && absent(pid))
 }
 
+// The CLI can exit just before its helpers. Wait while the run still owns
+// its permits. Never signal a group once its leader has been reaped.
+pub async fn wait_for_helpers(pid: u32) {
+    use tokio::time::{sleep, Duration};
+    for _ in 0..20 {
+        if group_gone(pid) {
+            return;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
 fn classify(pid: Option<i64>, stamp: Option<&str>, boot: Uuid) -> &'static str {
     if let Some(previous) = stamp
         .and_then(|token| token.split(':').next())
@@ -248,8 +260,8 @@ mod tests {
             .is_err());
     }
 
-    #[test]
-    fn group_survivor_prevents_relaunch_even_after_leader_exit() {
+    #[tokio::test]
+    async fn group_survivor_prevents_relaunch_even_after_leader_exit() {
         let mut leader = Command::new("/bin/cat")
             .process_group(0)
             .stdin(Stdio::piped())
@@ -267,12 +279,22 @@ mod tests {
             .unwrap();
         drop(leader.stdin.take());
         leader.wait().unwrap();
+        // A helper still running after the grace period must keep the lock.
+        wait_for_helpers(pid as u32).await;
         assert_eq!(
             classify(Some(pid.into()), Some(&stamp), boot),
             "Check workspace"
         );
-        drop(helper.stdin.take());
-        helper.wait().unwrap();
+        let release = async {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            drop(helper.stdin.take());
+            helper.wait().unwrap();
+        };
+        let wait = async {
+            wait_for_helpers(pid as u32).await;
+            assert!(group_gone(pid as u32));
+        };
+        tokio::join!(wait, release);
         assert_eq!(
             classify(Some(pid.into()), Some(&stamp), boot),
             "Interrupted"

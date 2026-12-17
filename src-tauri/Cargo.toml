@@ -30,3 +30,10 @@ debug = 0
 [profile.release]
 strip = true
 opt-level = 2
+
+# NSApplication must start on the process main thread, outside libtest.
+[[test]]
+name = "lifecycle"
+harness = false
+test = false
+required-features = ["tauri/custom-protocol"]

@@ -194,14 +194,48 @@ fn request(v: &Value) -> Option<Approval> {
         cwd: p["cwd"].as_str()?.to_owned(),
     })
 }
-fn spawn(binary: &Path, path: &Path) -> Result<tokio::process::Child> {
-    Command::new(binary)
-        .env_remove("CODEX_INTERNAL_ORIGINATOR_OVERRIDE")
+// The Codex read-only sandbox governs model commands, but hooks, plugins and
+// MCP helpers can start outside it and write project files even before a turn.
+const EXTENSIONS: [&str; 3] = ["hooks", "plugins", "apps"];
+
+fn restricted_config(config: &Value) -> Result<Value> {
+    if EXTENSIONS.iter().any(|k| config["features"][k] != false) {
+        return Err("Codex did not disable extensions. No prompt sent.".into());
+    }
+    // Codex merges nested settings. An empty table would keep existing servers.
+    let mut overrides = json!({"mcp_servers":{}});
+    if let Some(servers) = config.get("mcp_servers").filter(|v| !v.is_null()) {
+        for key in servers
+            .as_object()
+            .ok_or("Invalid MCP configuration.")?
+            .keys()
+        {
+            overrides["mcp_servers"][key] = json!({"enabled":false});
+        }
+    }
+    Ok(overrides)
+}
+
+fn isolated_servers(status: &Value) -> bool {
+    status["nextCursor"].is_null()
+        && status["data"]
+            .as_array()
+            .is_some_and(|items| items.iter().all(|item| item["runtimeStatus"] == "disabled"))
+}
+
+fn spawn(binary: &Path, path: &Path, restricted: bool) -> Result<tokio::process::Child> {
+    let mut cmd = Command::new(binary);
+    cmd.arg("app-server");
+    if restricted {
+        for feature in EXTENSIONS {
+            cmd.args(["--disable", feature]);
+        }
+    }
+    cmd.env_remove("CODEX_INTERNAL_ORIGINATOR_OVERRIDE")
         .env_remove("CODEX_THREAD_ID")
         .env_remove("CODEX_SESSION_ID")
         .env_remove("CODEX_TOOL_CALL_ID")
         .args([
-            "app-server",
             "-c",
             "analytics.enabled=false",
             "-c",
@@ -244,7 +278,8 @@ async fn handshake(
     path: &Path,
     pipe: &mut ChildStdin,
     reader: &mut BufReader<ChildStdout>,
-) -> Result<String> {
+    restricted: bool,
+) -> Result<(String, Option<Value>)> {
     write(pipe,json!({"method":"initialize","id":1,"params":{"clientInfo":{"name":"cadence","version":env!("CARGO_PKG_VERSION")}}})).await?;
     let version = reply(reader, 1).await?;
     if !version["userAgent"]
@@ -259,9 +294,12 @@ async fn handshake(
         json!({"method":"config/read","id":2,"params":{"cwd":path}}),
     )
     .await?;
-    if !private(&reply(reader, 2).await?["config"]) {
+    let settings = reply(reader, 2).await?;
+    let config = &settings["config"];
+    if !private(config) {
         return Err("Analytics or exporter opt-outs could not be confirmed.".into());
     }
+    let overrides = restricted.then(|| restricted_config(config)).transpose()?;
     write(
         pipe,
         json!({"method":"account/read","id":5,"params":{"refreshToken":false}}),
@@ -269,14 +307,17 @@ async fn handshake(
     .await?;
     let res = reply(reader, 5).await?;
     let Some(user) = res["userId"].as_str().filter(|s| !s.is_empty()) else {
-        return Ok(String::new());
+        return Ok((String::new(), overrides));
     };
     let identity = json!([
         user,
         res["account"]["workspaceName"],
         res["account"]["planType"]
     ]);
-    Ok(format!("{:x}", Sha256::digest(identity.to_string())))
+    Ok((
+        format!("{:x}", Sha256::digest(identity.to_string())),
+        overrides,
+    ))
 }
 
 pub async fn models(binary: &Path) -> Result<Value> {
@@ -285,11 +326,11 @@ pub async fn models(binary: &Path) -> Result<Value> {
     }
     let tmp = tempfile::tempdir().map_err(error)?;
     let path = tmp.path().canonicalize().map_err(error)?;
-    let mut child = spawn(binary, &path)?;
+    let mut child = spawn(binary, &path, true)?;
     let mut pipe = child.stdin.take().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap());
     let result=timeout(Duration::from_secs(20),async {
-        handshake(&path,&mut pipe,&mut reader).await?;
+        handshake(&path,&mut pipe,&mut reader,true).await?;
         let mut models=vec![];
         let mut cursor=Value::Null;
         for id in 6..16 {
@@ -312,11 +353,11 @@ pub async fn models(binary: &Path) -> Result<Value> {
 pub async fn refresh_limits(binary: &Path, db: &Mutex<Db>) -> Result<()> {
     let tmp = tempfile::tempdir().map_err(error)?;
     let path = tmp.path().canonicalize().map_err(error)?;
-    let mut child = spawn(binary, &path)?;
+    let mut child = spawn(binary, &path, true)?;
     let mut pipe = child.stdin.take().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap());
     let result=timeout(Duration::from_secs(20),async {
-        let owner=handshake(&path,&mut pipe,&mut reader).await?;
+        let (owner,_)=handshake(&path,&mut pipe,&mut reader,true).await?;
         db.lock().unwrap().account(&owner).map_err(error)?;
         if owner.is_empty(){return Err("Sign in to Codex with a supported account to see usage.".to_string())}
         write(&mut pipe,json!({"method":"account/rateLimits/read","id":6,"params":{"excludeResetCreditDetails":true}})).await?;
@@ -367,11 +408,15 @@ impl Session<'_> {
         goal: &str,
         rx: mpsc::UnboundedReceiver<Input>,
     ) -> Result<&'static str> {
-        let mut child = spawn(binary, path)?;
+        let task = self.db(|d| d.task(self.id))?;
+        let read_only = self.review || task.mode == "read-only";
+        let mut child = spawn(binary, path, read_only)?;
         let pid = child.id().ok_or("No process identity")?;
         let pipe = child.stdin.take().unwrap();
         let reader = BufReader::new(child.stdout.take().unwrap());
-        let result = self.protocol(pid, path, goal, rx, pipe, reader).await;
+        let result = self
+            .protocol(pid, path, goal, rx, task, (pipe, reader))
+            .await;
         // Only signal the process group while we still hold its unreaped leader.
         if !matches!(result, Ok("Finished")) {
             unsafe {
@@ -393,15 +438,17 @@ impl Session<'_> {
         path: &Path,
         goal: &str,
         mut rx: mpsc::UnboundedReceiver<Input>,
-        mut pipe: ChildStdin,
-        mut reader: BufReader<ChildStdout>,
+        task: crate::store::Task,
+        (mut pipe, mut reader): (ChildStdin, BufReader<ChildStdout>),
     ) -> Result<&'static str> {
         let mut bytes = Vec::new();
 
         crate::recovery::register(&self.db.lock().unwrap(), self.id, pid)?;
-        let task = self.db(|d| d.task(self.id))?;
         let read_only = self.review || task.mode == "read-only";
         let previous = if self.review { None } else { task.thread };
+        let source = task
+            .source_session
+            .filter(|_| !self.review && previous.is_none());
         let mut reviewer_tokens = 0;
         let mut answered = false;
 
@@ -409,9 +456,9 @@ impl Session<'_> {
         let mut turn = None::<String>;
         let mut pending = HashMap::<String, Value>::new();
         let mut seen = std::collections::HashSet::new();
-        let mut owner = tokio::select! {
+        let (mut owner, overrides) = tokio::select! {
             _=rx.recv()=>return Ok("Stopped"),
-            res=timeout(Duration::from_secs(60),handshake(path,&mut pipe,&mut reader))=>res.map_err(|_|"Codex startup timed out.")??,
+            res=timeout(Duration::from_secs(60),handshake(path,&mut pipe,&mut reader,read_only))=>res.map_err(|_|"Codex startup timed out.")??,
         };
         self.db(|d| d.account(&owner))?;
         let mut opts = json!({"cwd":path,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"workspace-write","modelProvider":"openai"});
@@ -424,7 +471,8 @@ impl Session<'_> {
                 Value::Null
             };
         }
-        if read_only {
+        if let Some(config) = overrides {
+            opts["config"] = config;
             opts["approvalPolicy"] = json!("never");
             opts["sandbox"] = json!("read-only");
         }
@@ -434,6 +482,10 @@ impl Session<'_> {
         let method = if let Some(prev) = &previous {
             opts["threadId"] = json!(prev);
             "thread/resume"
+        } else if let Some(source) = &source {
+            opts["threadId"] = json!(source);
+            opts["excludeTurns"] = json!(true);
+            "thread/fork"
         } else {
             "thread/start"
         };
@@ -470,26 +522,49 @@ impl Session<'_> {
                 }
                 let res = &value["result"];
                 match expected {
-                    3 => {
-                        if !supervised(res, path, read_only) {
-                            return Err("Codex could not enforce the requested workspace and supervised permissions.".into());
-                        }
-                        if chosen.is_some_and(|m| res["model"].as_str() != Some(m.as_str())) {
-                            return Err(
+                    3 | 6 => {
+                        if expected == 3 {
+                            if !supervised(res, path, read_only) {
+                                return Err("Codex could not enforce the requested workspace and supervised permissions.".into());
+                            }
+                            if chosen.is_some_and(|m| res["model"].as_str() != Some(m.as_str())) {
+                                return Err(
                                 "Codex did not confirm the selected model. Refresh the model list."
                                     .into(),
                             );
-                        }
-                        if chosen.is_some() && task.fast && res["serviceTier"] != "priority" {
+                            }
+                            if chosen.is_some() && task.fast && res["serviceTier"] != "priority" {
+                                return Err(
+                                    "Codex did not confirm Fast mode. Choose Standard to continue."
+                                        .into(),
+                                );
+                            }
+                            let id = res["thread"]["id"].as_str().ok_or("Missing thread ID")?;
+                            if previous.as_ref().is_some_and(|s| s != id)
+                                || source
+                                    .as_ref()
+                                    .is_some_and(|s| s == id || res["thread"]["forkedFromId"] != *s)
+                            {
+                                return Err("Mismatched Codex session.".into());
+                            }
+                            thread = Some(id.to_owned());
+                            if read_only {
+                                write(
+                                    &mut pipe,
+                                    json!({"method":"mcpServerStatus/list","id":6,
+                                "params":{"threadId":id,"limit":100,"detail":"toolsAndAuthOnly"}}),
+                                )
+                                .await?;
+                                expected = 6;
+                                continue;
+                            }
+                        } else if !isolated_servers(res) {
                             return Err(
-                                "Codex did not confirm Fast mode. Choose Standard to continue."
+                                "Codex could not disable external MCP servers. No prompt sent."
                                     .into(),
                             );
                         }
-                        let id = res["thread"]["id"].as_str().ok_or("Missing thread ID")?;
-                        if previous.as_ref().is_some_and(|s| s != id) {
-                            return Err("Mismatched Codex session.".into());
-                        }
+                        let id = thread.as_deref().ok_or("Missing thread ID")?;
                         if !self.review {
                             self.db(|d| {
                                 d.0.execute(
@@ -498,7 +573,6 @@ impl Session<'_> {
                                 )
                             })?;
                         }
-                        thread = Some(id.to_owned());
                         let mut turn_params = json!({"threadId":id,"input":[{"type":"text","text":goal,"text_elements":[]}]});
                         if let Some(model) = chosen {
                             turn_params["model"] = json!(model);
@@ -522,7 +596,7 @@ impl Session<'_> {
                     }
                     _ => unreachable!(),
                 }
-                expected = if expected == 4 { 0 } else { expected + 1 };
+                expected = if expected == 4 { 0 } else { 4 };
                 continue;
             }
             let method = value["method"].as_str().unwrap_or("");
@@ -689,6 +763,30 @@ impl Session<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn read_only_requires_verified_extension_and_mcp_isolation() {
+        let mut settings = json!({"features":{"plugins":false,"hooks":false,"apps":false},
+            "mcp_servers":{"sample":{"command":"helper","env":{"SECRET":"do not forward"}}}});
+        assert_eq!(
+            restricted_config(&settings).unwrap(),
+            json!({"mcp_servers":{"sample":{"enabled":false}}})
+        );
+        settings["features"]["hooks"] = json!(true);
+        assert!(restricted_config(&settings).is_err());
+        assert!(isolated_servers(
+            &json!({"data":[{"runtimeStatus":"disabled"}]})
+        ));
+        for failure in [
+            json!({}),
+            json!({"data":[{}]}),
+            json!({"data":[],"nextCursor":"more"}),
+            json!({"data":[{"runtimeStatus":"notStarted"}]}),
+            json!({"data":[{"runtimeStatus":"connected"}]}),
+        ] {
+            assert!(!isolated_servers(&failure));
+        }
+    }
+
     #[tokio::test]
     #[ignore = "Explicit account-only verification using the signed-in Codex CLI"]
     async fn live_limits() {
@@ -735,6 +833,16 @@ mod tests {
                 .unwrap()
                 .prepare(id, "repo", "abc", id, 100)
                 .unwrap();
+            if id == "decline" {
+                db.lock()
+                    .unwrap()
+                    .0
+                    .execute(
+                        "UPDATE tasks SET source_session='external' WHERE id='decline'",
+                        [],
+                    )
+                    .unwrap();
+            }
             if id == "accept" {
                 db.lock().unwrap().0.execute("UPDATE tasks SET model='test-model',effort='high',fast=1 WHERE id='accept'",[]).unwrap();
             }
