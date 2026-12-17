@@ -1,5 +1,6 @@
 //! Cursor Agent Client Protocol v1. Session load replays prior notifications
 //! before its response. Only consume public text after the new prompt.
+mod auth;
 use super::{
     rpc::{self, Launch, Rpc},
     Bundle, Harness, Install, Turn,
@@ -9,6 +10,8 @@ use crate::{
     provider::{safe_target, Input},
     Result,
 };
+pub(crate) use auth::isolate_credentials;
+use auth::SIGN_IN;
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
@@ -27,39 +30,47 @@ static PACKAGE: Bundle = Bundle {
     recheck: tokio::sync::Notify::const_new(),
 };
 const ID: &str = "cursor";
-const SIGN_IN: &str = "Sign in by launching Cadence with CURSOR_API_KEY set. Saved Cursor logins are unavailable in the sandbox.";
-pub const HARNESS:Harness=Harness{
-    id:ID,name:"Cursor",install:Install::Pinned(&PACKAGE),
-    run:|t|Box::pin(run(t)),catalog:|b|Box::pin(catalog(b)),quota:None,
-    modes:&["read-only","auto"],helpers:false,summaries:false,metered:false,file_approvals:false,needs_grant:false,
-    notice:"Cursor Agent requires CURSOR_API_KEY. Shell disabled. Cursor account privacy settings and network traffic apply. No usage limits.",
+pub const HARNESS: Harness = Harness {
+    id: ID,
+    name: "Cursor",
+    setup: super::setup::Setup {
+        terminal,
+        credentials: || Box::pin(auth::account()),
+        login: super::setup::Login::Browser(|bin,channel| Box::pin(auth::login(bin,channel))),
+    },
+    install: Install::Pinned(&PACKAGE),
+    run: |t| Box::pin(run(t)),
+    catalog: |b| Box::pin(catalog(b)),
+    quota: None,
+    modes: &["read-only", "auto"],
+    helpers: false,
+    summaries: false,
+    metered: false,
+    file_approvals: false,
+    needs_grant: false,
+    notice: "Cadence uses CURSOR_API_KEY only when no Cursor Agent login is saved. Shell disabled. Cursor privacy settings apply. Cadence cannot enforce usage limits.",
 };
 
-static API_KEY: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
-
-pub(super) fn isolate_credentials() {
-    if let Some(key) = std::env::var_os("CURSOR_API_KEY") {
-        // Called at the beginning of main, before starting any threads.
-        std::env::remove_var("CURSOR_API_KEY");
-        if !key.is_empty() {
-            let _ = API_KEY.set(key);
-        }
-    }
+// The Cursor editor command and unrelated programs named agent are not Cursor Agent.
+fn terminal(dir: &Path) -> bool {
+    use super::setup::executable;
+    executable(&dir.join("cursor-agent"))
+        || dir.join("agent").canonicalize().is_ok_and(|p| {
+            p.components().any(|c| c.as_os_str() == "cursor-agent") && executable(&p)
+        })
 }
 
 async fn launch(bin: &Path, cwd: &Path, home: Option<PathBuf>, write: bool) -> Result<Launch> {
-    let key = API_KEY.get().ok_or(SIGN_IN)?;
     let mut env = Launch::new(&PACKAGE, bin, cwd, home, write, &[]).await?;
     env.command
         .arg("--disable-sigusr1")
         .arg(bin.with_file_name("index.js"))
         .arg("acp")
-        // Saved macOS logins require a security subprocess, blocked by the sandbox.
         .env("AGENT_CLI_CREDENTIAL_STORE", "memory")
-        .env("CURSOR_API_KEY", key)
         .env("CURSOR_CONFIG_DIR", env.home.join("config"))
         .env("CURSOR_AGENT_DISABLE_DEBUG_LOG", "1")
         .env("DO_NOT_TRACK", "1");
+    auth::apply(bin, &mut env.command).await?;
     Ok(env)
 }
 fn parse_models(v: &Value) -> Result<Vec<Model>> {
@@ -88,7 +99,7 @@ fn parse_models(v: &Value) -> Result<Vec<Model>> {
         models.push(Model::new(id, label, v["currentModelId"] == id))
     }
     if models.is_empty() {
-        return Err("No Cursor models available. Check CURSOR_API_KEY.".into());
+        return Err("No Cursor models available. Check your Cursor login.".into());
     }
     Ok(models)
 }
@@ -109,7 +120,7 @@ async fn response(io: &mut Rpc, id: u32, session: Option<&str>) -> Result<Value>
         }
         if !v["result"].is_object() || v.get("error").is_some() {
             return Err(
-                "Cursor rejected the session or selected model. Check CURSOR_API_KEY and refresh models."
+                "Cursor rejected the session or selected model. Check your Cursor login and refresh models."
                     .into(),
             );
         }
@@ -153,7 +164,11 @@ async fn run(mut t: Turn<'_>) -> Result<&'static str> {
     let task = rpc::validate(&t, ID)?;
     let write = !t.session.review && task.mode == "auto";
     let home = rpc::session_home(&t)?;
-    let mut env = launch(t.binary, t.cwd, home, write).await?;
+    let mut env = tokio::select! {
+        biased;
+        input=t.input.recv()=>return rpc::stopped(input),
+        result=launch(t.binary,t.cwd,home,write)=>result?,
+    };
     let mut io = Rpc::spawn(&mut env.command)?;
     let result = async {
         io.register(t.session)?;

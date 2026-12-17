@@ -13,6 +13,19 @@ type Release = {
   status?: string;
 };
 
+export async function installAgent(provider: string, release: string) {
+  await invoke("update_agent", { provider, release, confirmed: true });
+  clearModelCatalog(provider);
+}
+
+export function updatesLocked(data: Snapshot) {
+  return (
+    data.checking ||
+    data.slots.used > 0 ||
+    data.tasks.some((t) => t.status === "Queued")
+  );
+}
+
 export function AgentUpdates({
   data,
   busy,
@@ -30,10 +43,7 @@ export function AgentUpdates({
   const [confirm, review] = useState(false);
   const [finished, done] = useState(false);
   const selected = agents.filter((name) => rows[name]?.selected);
-  const locked =
-    data.checking ||
-    data.slots.used > 0 ||
-    data.tasks.some((t) => t.status === "Queued");
+  const locked = updatesLocked(data);
   function change(agent: Agent, row: Release) {
     set((prev) => ({ ...prev, [agent]: { ...prev[agent], ...row } }));
   }
@@ -66,14 +76,14 @@ export function AgentUpdates({
   function install() {
     perform(async () => {
       for (const provider of targets) {
-        const release = rows[provider]!.version;
+        const release = rows[provider]?.version;
+        if (!release) continue;
         change(provider, {
           status: "Downloading and verifying…",
           error: undefined,
         });
         try {
-          await invoke("update_agent", { provider, release, confirmed: true });
-          clearModelCatalog(provider);
+          await installAgent(provider, release);
           change(provider, {
             selected: false,
             status: "Installed and verified",

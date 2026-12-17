@@ -287,7 +287,11 @@ fn snapshot(state: State<Shared>) -> Result<Value> {
     let paths = state.providers.lock().unwrap();
     let providers: Vec<_> = harness::ALL
         .iter()
-        .map(|h| h.status(binary(&paths, h.id)))
+        .map(|h| {
+            let mut info = h.status(binary(&paths, h.id));
+            info["checking"] = json!(!paths.contains_key(h.id));
+            info
+        })
         .collect();
     Ok(json!({
         "previews":previews,"steering": steering, "links": links, "sending": sending,
@@ -1297,6 +1301,7 @@ fn main() {
                 )
             {
                 dictation::cancel();
+                harness::setup::cancel_agent_login();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1311,6 +1316,9 @@ fn main() {
             inbox::workspace_repositories,
             inbox::github_task,
             verify_providers,
+            harness::setup::agent_setup,
+            harness::setup::sign_in_agent,
+            harness::setup::cancel_agent_login,
             updates::agent_release,
             updates::update_agent,
             sessions::sidebar,

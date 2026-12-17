@@ -4,6 +4,7 @@ mod bundle;
 mod cursor;
 mod kimi;
 mod rpc;
+pub mod setup;
 #[cfg(test)]
 mod tests;
 
@@ -50,6 +51,7 @@ pub struct Harness {
     pub id: &'static str,
     pub name: &'static str,
     pub install: Install,
+    pub setup: setup::Setup,
     pub run: for<'a> fn(Turn<'a>) -> Async<'a, &'static str>,
     pub catalog: for<'a> fn(&'a Path) -> Async<'a, Vec<Model>>,
     pub quota: Option<Quota>,
@@ -65,6 +67,11 @@ const ALL_MODES: &[&str] = &["read-only", "supervised", "auto", "dangerous"];
 pub static ALL: &[Harness] = &[
     Harness {
         id: "codex",
+        setup: setup::Setup {
+            terminal: |dir| setup::executable(&dir.join("codex")),
+            credentials: || Box::pin(setup::codex_account()),
+            login: setup::Login::Terminal("login"),
+        },
         name: "Codex",
         install: Install::Native {
             gate: &provider::GATE,
@@ -89,6 +96,11 @@ pub static ALL: &[Harness] = &[
     },
     Harness {
         id: "claude",
+        setup: setup::Setup {
+            terminal: |dir| setup::executable(&dir.join("claude")),
+            credentials: || Box::pin(setup::claude_account()),
+            login: setup::Login::Terminal("auth login"),
+        },
         name: "Claude",
         install: Install::Native {
             gate: &claude::GATE,

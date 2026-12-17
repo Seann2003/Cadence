@@ -28,6 +28,11 @@ static PACKAGE:Bundle=Bundle{
 };
 const ID: &str = "kimi";
 pub const HARNESS:Harness=Harness{
+    setup: super::setup::Setup {
+        terminal: |dir| super::setup::executable(&dir.join("kimi")),
+        credentials: || Box::pin(async {Ok(if configuration().is_ok() {super::setup::Account::Login} else {super::setup::Account::NeedsModels})}),
+        login: super::setup::Login::Terminal("login"),
+    },
     id:ID,name:"Kimi",install:Install::Pinned(&PACKAGE),
     run:|t|Box::pin(run(t)),catalog:|_|Box::pin(async{Ok(configuration()?.1)}),quota:None,
     modes:&["read-only","supervised","auto"],helpers:false,summaries:false,metered:true,file_approvals:true,needs_grant:false,
@@ -41,7 +46,9 @@ fn configuration() -> Result<(Value, Vec<Model>)> {
     let dir = share()?;
     let file = dir.join("config.toml");
     if !dir.join("credentials/kimi-code.json").is_file()
-        || file.metadata().map_err(|_| LOGIN)?.len() > 1024 * 1024
+        || !file
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024)
     {
         return Err(LOGIN.into());
     }

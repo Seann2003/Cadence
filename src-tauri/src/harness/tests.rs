@@ -190,7 +190,7 @@ async fn packaged_protocols() {
             .to_str()
             .unwrap()
             .to_owned()
-            + "(deny network*)(deny mach-lookup (global-name \"com.apple.securityd\"))";
+            + "(deny network*)";
         cmd.env_clear()
             .envs(
                 env.command
@@ -212,7 +212,31 @@ async fn packaged_protocols() {
                     .await
                     .unwrap();
             io.close().await;
-            assert!(result.unwrap_err().contains("CURSOR_API_KEY"));
+            assert!(result.unwrap_err().contains("sign in with Cursor"));
+
+            // Prove that the pinned ACP accepts access-token handoff without
+            // Keychain, a browser, a refresh token or a live provider request.
+            cmd.env("CURSOR_AUTH_TOKEN", "synthetic-offline-token");
+            let mut io = rpc::Rpc::spawn(&mut cmd).unwrap();
+            tokio::time::timeout(Duration::from_secs(15), async {
+                io.request(
+                    json!(1),
+                    "initialize",
+                    json!({"protocolVersion":1,"clientCapabilities":{}}),
+                )
+                .await
+                .unwrap();
+                let init = io.next().await.unwrap();
+                assert_eq!(init["result"]["protocolVersion"], 1);
+                io.request(json!(2), "session/list", json!({"cwd":cwd}))
+                    .await
+                    .unwrap();
+                let result = io.next().await.unwrap();
+                assert_eq!(result["result"]["sessions"], json!([]));
+            })
+            .await
+            .unwrap();
+            io.close().await;
         } else {
             let cfg = cwd.join("config.json");
             fs::write(&cfg, r#"{"telemetry":false}"#).unwrap();
@@ -230,4 +254,17 @@ async fn packaged_protocols() {
             result.unwrap()
         }
     }
+}
+
+#[test]
+fn only_cursor_agent_counts_as_an_installation() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let matches = get("cursor").unwrap().setup.terminal;
+    let dir = tmp.path();
+    symlink("/usr/bin/true", dir.join("cursor")).unwrap();
+    symlink("/usr/bin/true", dir.join("agent")).unwrap();
+    assert!(!matches(dir));
+    symlink("/usr/bin/true", dir.join("cursor-agent")).unwrap();
+    assert!(matches(dir));
 }

@@ -111,3 +111,51 @@ dialog.modal-content:has(.progressDrawer) {
   border-radius: 50%;
   flex: none;
 }
+
+dialog.modal-content:has(.agentSetup) {
+  width: 540px;
+}
+.agentSetup,
+.setupDetails {
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+}
+.agentSetup h3 {
+  margin: 4px 0;
+  font-size: 13px;
+  color: var(--sub);
+  font-weight: 600;
+}
+.setupRow {
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+}
+.setupRow > .line > svg:first-child {
+  width: 24px;
+  height: 24px;
+  margin-inline: 3px 5px;
+}
+.setupRow .grow .line small {
+  font: 12px var(--code);
+}
+.setupRow > .line .btn {
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.setupDetails {
+  padding: 12px;
+  margin-top: 10px;
+  border-radius: 8px;
+  background: var(--paper);
+  justify-items: start;
+}
+.setupDetails code,
+.loginCode {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.loginCode {
+  font: 22px var(--code);
+  letter-spacing: 2px;
+}

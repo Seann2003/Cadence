@@ -86,11 +86,59 @@ const { chromium } = require("playwright"),
               state.tasks.find((t) => t.id === body.id).unread = false;
               window.readTask = body.id;
               return;
+            case "agent_setup":
+              if (location.search === "?empty")
+                return ["codex", "claude", "cursor", "kimi"].map((id) => ({
+                  id,
+                  account: "missing",
+                }));
+              return [
+                {
+                  id: "codex",
+                  account: "login",
+                  loginCommand: "'/tmp/codex' login",
+                },
+                { id: "claude", account: "login" },
+                {
+                  id: "cursor",
+                  account: window.signedIn ? "login" : "missing",
+                  browser: true,
+                },
+                {
+                  id: "kimi",
+                  terminal: true,
+                  account: "needsModels",
+                  loginCommand: "'/tmp/kimi' login",
+                },
+              ];
+            case "sign_in_agent":
+              if (body.provider !== "cursor" || !window.cursorInstalled)
+                throw "Unexpected sign-in";
+              body.channel.onmessage("123 456");
+              return new Promise((resolve, reject) => {
+                window.completeLogin = () => {
+                  window.signedIn = true;
+                  resolve();
+                };
+                window.stopLogin = () => reject("Sign-in cancelled.");
+              });
+            case "cancel_agent_login":
+              window.stopLogin();
+              return;
             case "agent_release":
-              return body.provider === "codex" ? "0.178.0" : "2.1.351";
+              (window.releaseChecks ??= []).push(body.provider);
+              return body.provider === "cursor"
+                ? "2026.12.15-99da7c2"
+                : body.provider === "codex"
+                  ? "0.178.0"
+                  : "2.1.351";
             case "update_agent":
               if (!body.confirmed) throw "No confirmation";
               (window.updated ??= []).push(body.provider);
+              if (body.provider === "cursor") {
+                window.cursorInstalled = true;
+                return;
+              }
               if (body.provider === "claude") throw "Signature check failed";
               state.provider = body.release;
               return;
@@ -258,6 +306,18 @@ const { chromium } = require("playwright"),
                   notice: "Local exporter check passed for this executable.",
                 }),
               );
+              if (location.search) {
+                for (const h of snapshot.providers) {
+                  if (
+                    location.search === "?empty" ||
+                    (h.id === "cursor" && !window.cursorInstalled) ||
+                    h.id === "kimi"
+                  ) {
+                    h.version = null;
+                    h.error = "Install " + h.name + " in Agent updates.";
+                  }
+                }
+              }
               if (window.checkoutMissing) {
                 snapshot.git_projects = [];
                 for (const task of snapshot.tasks) task.branch = null;
@@ -794,12 +854,24 @@ const { chromium } = require("playwright"),
         },
       };
     });
-    await p.goto("https://app.test/");
+    await p.goto("https://app.test/?empty");
     const click = (n) =>
       p.getByRole("button", { name: n, exact: true }).first().click();
     const shot = async (n) =>
       process.env.SHOTS &&
       p.screenshot({ path: process.env.SHOTS + "/" + n + ".png" });
+    const setup = p.getByRole("dialog", { name: "Agent setup" });
+    await setup.getByText("Other agents").waitFor();
+    assert.equal(await setup.getByText("Not installed in Cadence").count(), 4);
+    await click("Continue");
+    assert.equal(
+      await p.evaluate(
+        () => window.releaseChecks || window.updated || window.signedIn,
+      ),
+      undefined,
+    );
+    await p.evaluate(() => localStorage.clear());
+    await p.goto("https://app.test/?first");
     await p.waitForSelector("h1");
     await p.evaluate(() => document.fonts.ready);
     assert.equal(
@@ -813,6 +885,44 @@ const { chromium } = require("playwright"),
         ),
       ),
     );
+    await setup.getByText("Detected on this Mac").waitFor();
+    await setup.getByText("Other agents").waitFor();
+    await setup.getByText(/CLI found/).waitFor();
+    assert.equal(
+      await setup.getByText("Saved login", { exact: true }).count(),
+      2,
+    );
+    await shot("setup");
+    await click("Configure Codex");
+    await setup.getByText("'/tmp/codex' login").waitFor();
+    await click("Configure Cursor");
+    assert.equal(await p.evaluate(() => window.releaseChecks), undefined);
+    await click("Review installation");
+    await setup.getByText(/Install Cursor 2026/).waitFor();
+    assert.deepEqual(await p.evaluate(() => window.releaseChecks), ["cursor"]);
+    await click("Cancel");
+    assert.equal(await p.evaluate(() => window.updated), undefined);
+    await click("Review installation");
+    await click("Install Cursor 2026.12.15-99da7c2");
+    await click("Sign in with Cursor");
+    await setup.getByText("123 456").waitFor();
+    await click("Cancel sign-in");
+    await setup.getByText("Sign-in cancelled.").waitFor();
+    await click("Sign in with Cursor");
+    await setup.getByText("123 456").waitFor();
+    await p.evaluate(() => window.completeLogin());
+    await setup
+      .locator(".setupRow")
+      .filter({ hasText: "Cursor" })
+      .getByText("Saved login", { exact: true })
+      .waitFor();
+    await click("Continue");
+    await p.goto("https://app.test/");
+    await p.waitForSelector("h1");
+    assert.equal(await p.getByRole("dialog").count(), 0);
+    await click("Agent setup");
+    await setup.getByText("Detected on this Mac").waitFor();
+    await p.keyboard.press("Escape");
     await shot("home");
     await click("Agent updates");
     const updates = p.getByRole("dialog");

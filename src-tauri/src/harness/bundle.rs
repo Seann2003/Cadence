@@ -75,6 +75,17 @@ fn tree(root: &Path) -> Result<String> {
     Ok(format!("{:x}", h.finalize()))
 }
 impl Bundle {
+    pub async fn verify(&'static self, bin: &Path) -> Result<()> {
+        let binary = bin.to_owned();
+        let checked = tauri::async_runtime::spawn_blocking(move || self.check(&binary))
+            .await
+            .map_err(err)?;
+        if checked.is_err() {
+            self.recheck.notify_one()
+        }
+        checked
+    }
+
     pub fn check(&self, bin: &Path) -> Result<()> {
         let root = bin.parent().ok_or("Missing package.")?;
         if bin.file_name() != Some(self.executable.as_ref())
@@ -90,7 +101,7 @@ impl Bundle {
     pub fn discover(&self, managed: &Path, name: &str) -> Result<PathBuf> {
         let bin = managed.join(self.version).join(self.executable);
         if !bin.exists() {
-            return Err(format!("Install {name} in Agent updates."));
+            return Err(format!("Cadence needs a verified copy of {name}."));
         }
         self.check(&bin)?;
         Ok(bin)

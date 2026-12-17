@@ -1,4 +1,5 @@
 import { CodeProgress } from "./CodeProgress";
+import { AgentSetup } from "./AgentSetup";
 import { AgentUpdates } from "./AgentUpdates";
 import { useVoice } from "./Voice";
 import "./workspaceTools.css";
@@ -16,6 +17,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   IconWaveform,
+  IconRobot,
   IconMessages,
   IconListDetails,
   IconEdit,
@@ -106,6 +108,7 @@ import { Privacy } from "./Privacy";
 import { Metering, ContextWarning } from "./Metering";
 
 // macOS WebViews may not expose randomUUID for a custom URL scheme.
+const setupSeen = "cadence.agentSetupSeen";
 const lastAgent = "cadence.lastAgent";
 function actionId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -358,7 +361,15 @@ function App() {
     window.addEventListener("focus", reload);
     return () => window.removeEventListener("focus", reload);
   }, [sidebar.enabled]);
+  const firstSnapshot = useRef(true);
+  useEffect(() => {
+    if (data === initial || !firstSnapshot.current) return;
+    firstSnapshot.current = false;
+    if (!data.projects.length && !modal && !localStorage.getItem(setupSeen))
+      open("Agent setup");
+  }, [data, modal]);
   const close = () => {
+    if (modal === "Agent setup") localStorage.setItem(setupSeen, "1");
     setAllowAgents(false);
     setRepair(undefined);
     setExternal(undefined);
@@ -634,7 +645,7 @@ function App() {
     if (empty) return change(path, empty.id);
     const provider =
       task?.provider ??
-      newProvider(data.providers, localStorage.getItem(lastAgent));
+      newProvider(snapshot.providers, localStorage.getItem(lastAgent));
     if (!provider) throw new Error("Agent list is unavailable.");
     const key = await invoke<string>(from ? "github_task" : "create_task", {
       ...(from && {
@@ -827,6 +838,14 @@ function App() {
         <header data-tauri-drag-region>
           <button
             className="ic push"
+            title="Agent setup"
+            aria-label="Agent setup"
+            onClick={() => open("Agent setup")}
+          >
+            <IconRobot />
+          </button>
+          <button
+            className="ic"
             title="Agent updates"
             aria-label="Agent updates"
             onClick={() => open("Agent updates")}
@@ -1440,6 +1459,7 @@ function App() {
                     </button>
                     <ModelPicker
                       providers={data.providers}
+                      setup={() => open("Agent setup")}
                       key={id}
                       task={task}
                       disabled={busy || locked || active(task)}
@@ -2465,6 +2485,14 @@ function App() {
           )}
           {modal === "Code progress" && task && (
             <CodeProgress key={id} task={task} />
+          )}
+          {modal === "Agent setup" && (
+            <AgentSetup
+              data={data}
+              busy={busy}
+              perform={perform}
+              close={close}
+            />
           )}
           {modal === "Agent updates" && (
             <AgentUpdates data={data} busy={busy} perform={perform} />

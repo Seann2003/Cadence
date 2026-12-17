@@ -47,6 +47,7 @@ export type Approval = {
   reason: string;
 };
 export type Harness = {
+  checking: boolean;
   id: string;
   name: string;
   version: string | null;

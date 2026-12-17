@@ -35,14 +35,7 @@ impl Launch {
         write: bool,
         extra: &[&Path],
     ) -> Result<Self> {
-        let binary = bin.to_owned();
-        let checked = tauri::async_runtime::spawn_blocking(move || pkg.check(&binary))
-            .await
-            .map_err(err)?;
-        if checked.is_err() {
-            pkg.recheck.notify_one()
-        }
-        checked?;
+        pkg.verify(bin).await?;
         let temp = tempfile::tempdir().map_err(err)?;
         let tmp = temp.path().canonicalize().map_err(err)?;
         let home = home.unwrap_or_else(|| tmp.clone());
@@ -229,6 +222,8 @@ fn profile(
     tmp: &Path,
 ) -> Result<String> {
     let mut profile=String::from("(version 1)(allow default)(deny process-fork)(deny file-write*)(deny file-read-data (subpath \"/Users\") (subpath \"/private/tmp\") (subpath \"/Volumes\"))");
+    // Browser authentication and macOS credential access belong to the host.
+    profile.push_str(r#"(deny mach-lookup (global-name "com.apple.securityd"))"#);
     let mut allow = |path: &Path, writable: bool| -> Result<()> {
         let value = serde_json::to_string(path.to_str().ok_or("Unsupported workspace path.")?)
             .map_err(err)?;

@@ -62,7 +62,9 @@ export function ModelPicker({
   disabled,
   refresh,
   permissions,
+  setup,
 }: {
+  setup: () => void;
   providers: Harness[];
   task: Task;
   disabled: boolean;
@@ -413,7 +415,16 @@ export function ModelPicker({
           </div>
           {error && (
             <div className="pickerError" role="alert">
-              {error}
+              {error}{" "}
+              <button
+                className="accent"
+                onClick={() => {
+                  close();
+                  setup();
+                }}
+              >
+                Agent setup
+              </button>
             </div>
           )}
           <div className="pickerBottom">
