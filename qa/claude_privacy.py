@@ -107,7 +107,7 @@ def probe(binary, server, home, mode, resume=None):
     sid = resume or str(uuid.uuid4())
     cmd = ["/usr/bin/sandbox-exec", "-p", sandbox(server.server_port, home), str(binary), "-p",
            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-           "--disable-slash-commands", "--safe-mode", "--restricted", "--no-chrome",
+           "--replay-user-messages", "--disable-slash-commands", "--safe-mode", "--restricted", "--no-chrome",
            "--strict-mcp-config", "--settings",
            json.dumps(dict(permissions=dict(ask=["Edit", "Write"]), disableAllHooks=True)),
            "--tools", ",".join(tools)]
@@ -140,7 +140,7 @@ def probe(binary, server, home, mode, resume=None):
             check(msg, "Unexpected EOF")
             if "session_id" in msg:
                 check(msg["session_id"] == sid, "Session mismatch")
-            if msg["type"] == "control_response":
+            if msg["type"] == "control_response" and not hello:
                 data = msg["response"]["response"]
                 check(data["pid"] == proc.pid and data["current_permission_mode"] == permission
                       and data["commands"] == [] and data["remote_control_auto_enable"] is False

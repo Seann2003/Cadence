@@ -143,7 +143,7 @@ fn exercise(app: &AppHandle) {
         assert_eq!(title.as_deref(), Some("!"));
         assert!(state.busy());
     };
-    let start = |goal: &str| {
+    let launch = |goal: &str| {
         run_task(
             app.state(),
             app.clone(),
@@ -155,6 +155,9 @@ fn exercise(app: &AppHandle) {
             None,
         )
         .unwrap();
+    };
+    let start = |goal: &str| {
+        launch(goal);
         until("one approval in WebKit", || web(app, one));
         pending(app, id)
     };
@@ -228,10 +231,55 @@ fn exercise(app: &AppHandle) {
         !state.busy() && state.task(id).unwrap().status == "Finished"
     });
     assert!(respond(app.state(), id.clone(), key.clone(), true).is_err());
-    until("approval removed", || {
-        web(app, "document.querySelector('.request') === null")
+    // Wait for the completed snapshot, not the transient Running state
+    // between an approval response and the prior turn's completion.
+    until("finished turn rendered", || {
+        web(app, "document.querySelector('.request') === null && document.querySelector('header .tag')?.textContent.includes('Finished')")
     });
     println!("PASS: pending approval and draft survived window destruction, tray reopen and one WebKit response");
+    launch("steer");
+    until("steering composer", || {
+        web(app, "!!document.querySelector('.steerAction')")
+    });
+    assert!(web(
+        app,
+        r#"(() => {
+        const el = document.querySelector('.composer textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el,'check tests');
+        el.dispatchEvent(new Event('input',{bubbles:true}));
+        return true;
+    })()"#
+    ));
+    until("steer enabled", || {
+        web(
+            app,
+            "document.querySelector('.steerAction')?.disabled === false",
+        )
+    });
+    assert!(web(
+        app,
+        "(() => { document.querySelector('.steerAction').click(); return true })()"
+    ));
+    until("steer confirmation", || {
+        web(
+            app,
+            "document.querySelector('dialog button.primary')?.textContent === 'Steer Codex'",
+        )
+    });
+    assert!(web(
+        app,
+        "(() => { document.querySelector('dialog button.primary').click(); return true })()"
+    ));
+    until("steer receipt and compaction", || {
+        !state.busy()
+            && web(
+                app,
+                r#"document.querySelector('.updateState')?.textContent.includes('Provider accepted')
+          && document.querySelector('.compacted')?.textContent.includes('Context compacted')
+          && document.querySelector('.composer textarea')?.value === ''"#,
+            )
+    });
+    println!("PASS: native steer confirmation, provider receipt and compaction divider");
     let next = start("decline");
     assert_eq!(state.task(id).unwrap().agent_count, 1);
     assert_ne!(key, next);

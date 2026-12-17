@@ -13,6 +13,16 @@ Open [Cadence.app](src-tauri/target/release/bundle/macos/Cadence.app) on this Ma
 5. **Changes** previews the result on the original checkout’s current branch, including non-ignored new files. Check the patch for secrets. **Ask reviewer** sends that exact patch and an editable goal to a fresh read-only session with the selected provider. Its answer appears in the conversation. Review is optional and cannot approve or apply a change.
 6. **Apply locally** rechecks the task and target before fast-forwarding the original checkout to a single-parent commit. A dirty target, conflict or stale patch blocks Apply. Refresh to review new changes. Cadence retains the task branch and integrated snapshot. After Apply it removes only an idle, clean, verified Cadence worktree with the exact integrated commit tree. Dirty, ignored, untracked or uncertain work stays in place. Opening Changes, Terminal or a follow-up can recreate a removed worktree from its retained branch. Opening Changes reconciles an interrupted Apply. Apply never pushes. Keep other Git writers idle during Apply.
 
+## Steering and task messages
+
+While a Claude or Codex builder is running, type in the composer and choose **Steer** or press Return. Review the update and confirm. **Stop** remains available. Codex targets the active turn. Claude can take the update between tool calls or continue in a follow-up turn in the same session. Additional usage may incur charges. Wait for one update to be acknowledged before sending another.
+
+Open **Task messages** in the header to send a one-time update to another task in the same project. **Share final replies with this task** is off by default. Enable it separately for each destination and direction. It shares the lead builder’s final reply on success, excluding review messages, activity logs and intermediate replies. Updates can cross providers. Share only trusted material. Automatic sharing skips replies over 16 KB or containing recognizable credentials.
+
+Both conversations keep an expandable copy. A running recipient can receive the update as reference material under its existing permissions. Idle tasks, independent reviewers, tasks awaiting approval, tasks at a limit and tasks bypassing permissions receive local copies only. **Use in draft** adds a copy for editing before you send. Clearing a conversation or changing its provider removes its links. Copies already sent to other tasks remain there.
+
+**Provider accepted** confirms acknowledgment. The model may still be processing the update. If a run ends without acknowledgment, Cadence shows **Delivery unconfirmed** and never retries automatically. **Context compacted** marks a provider-reported compaction of the lead conversation. Local history stays intact.
+
 ## Sidebar and CLI sessions
 
 **All** groups Claude and Codex tasks by project, including linked Git worktrees. Select the funnel or switch projects with ⌘P to focus on one project. **Needs you** shows approvals and interruptions across projects. Expand a project to see the first four tasks plus active, selected, unread and blocked tasks. A teal dot marks a reply until the latest messages are displayed in a focused window. Use **Show more** for older history.

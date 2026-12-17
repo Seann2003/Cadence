@@ -57,9 +57,26 @@ else:
     assert tools == (["Task"] if goal == "accept" else []) + ["Edit", "Glob", "Grep", "Read", "Write"]
 if goal == "unsafe":
     tools.append("Bash")
-send(type="system", subtype="init", claude_code_version="2.1.346", cwd=os.getcwd(),
+init = dict(type="system", subtype="init", claude_code_version="2.1.346", cwd=os.getcwd(),
      session_id=sid, tools=tools, permissionMode=permission, analytics_disabled=True,
      mcp_servers=[], slash_commands=[], additional_directories=[])
+send(**init)
+if goal in ("steer", "deferred"):
+    assert "--replay-user-messages" in sys.argv
+    steer = json.loads(input())
+    assert steer["type"] == "user" and steer["session_id"] == sid
+    assert steer["message"]["content"] == "check tests" or "Codex findings" in steer["message"]["content"]
+    if goal == "deferred":
+        send(type="result", session_id=sid, subtype="success", is_error=False,
+             result="First reply", usage=dict(input_tokens=4, output_tokens=2))
+        send(**init)
+    send(**dict(steer, uuid="unrelated", isReplay=True))
+    send(**dict(steer, isReplay=True))
+    for agent in ["child", None]:
+        send(type="system", subtype="compact_boundary", session_id=sid, agent_id=agent)
+    send(type="result", session_id=sid, subtype="success", is_error=False,
+         result="Claude findings", usage=dict(input_tokens=12, output_tokens=3))
+    sys.exit()
 send(type="rate_limit_event", rate_limit_info=dict(rateLimitType="five_hour",
      utilization=0.96, resetsAt=int(time.time()) + 3600))
 for _ in range(2):

@@ -408,7 +408,49 @@ const { chromium } = require("playwright"),
                 draft: "",
               });
               return body.id;
+            case "link_task":
+              state.links = body.enabled
+                ? [[body.address.source, body.address.target]]
+                : [];
+              return;
+            case "send_update":
+              window.updateSent = body;
+              if (body.address.source !== body.address.target) return;
+              state.tasks.find(
+                (row) => row.id === body.address.target,
+              ).last_message_id = 9;
+              return;
             case "history":
+              if (state.steering?.[body.id])
+                return [
+                  ...(window.updateSent?.address.source === body.id
+                    ? [
+                        {
+                          role: "steer",
+                          id: 9,
+                          body: window.updateSent.body,
+                          delivery: "accepted",
+                        },
+                      ]
+                    : []),
+                  {
+                    role: "incoming",
+                    id: 6,
+                    peer: "Codex · Retry failed requests",
+                    body: "Packaging and signature verification are complete. All checks passed on the new build.",
+                    delivery: "local",
+                  },
+                  { role: "compaction", id: 5, body: "Context compacted" },
+                  { role: "activity", id: 4, body: "Command · completed" },
+                  {
+                    role: "incoming",
+                    id: 3,
+                    peer: "Claude · Add loading states",
+                    body: "I finished the first round of tests.",
+                    delivery: "accepted",
+                  },
+                ];
+
               if (window.long)
                 return Array.from(
                   { length: Math.min(61, (body.before ?? 162) - 1) },
@@ -510,6 +552,10 @@ const { chromium } = require("playwright"),
               t.unread = true;
               t.status = "Finished";
               t.last_message_id = 6;
+              state.steering = {
+                "Fix sign-in redirect": "codex-key",
+                "Add loading states": "claude-key",
+              };
               for (const [name, status] of [
                 ["Fix sign-in redirect", "Running"],
                 ["Update search index", "Approval"],
@@ -865,6 +911,46 @@ const { chromium } = require("playwright"),
     await p.locator(".worklog summary").click();
     await p.waitForSelector(".worklog p");
     assert.ok((await p.innerText(".worklog")).includes("retry.ts"));
+    await click("Task messages");
+    await dialog.getByLabel("Destination").selectOption("Add loading states");
+    await dialog.getByLabel("Share final replies with this task").check();
+    await dialog.getByLabel("One-time update").fill("Please check the loader.");
+    await shot("task-messages");
+    await click("Send update");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await p.evaluate(() => window.updateSent.key), "claude-key");
+    await click("Task messages");
+    assert.ok(
+      await dialog.getByLabel("Share final replies with this task").isChecked(),
+    );
+    await p.keyboard.press("Escape");
+    for (const [title, provider] of [
+      ["Fix sign-in redirect", "Codex"],
+      ["Add loading states", "Claude"],
+    ]) {
+      await p.locator("aside").getByText(title, { exact: true }).click();
+      await p.locator(".compacted").waitFor();
+      await p.getByRole("button", { name: "Stop", exact: true }).waitFor();
+      await p.locator(".taskUpdate summary").last().click();
+      await click("Use in draft");
+      const input = p.getByLabel("Message " + provider);
+      assert.match(await input.inputValue(), /Packaging and signature/);
+      await input.fill("Focus on tests for " + provider);
+      await click("Steer");
+      await click("Steer " + provider);
+      await dialog.waitFor({ state: "hidden" });
+      await p.getByText("Steer · Provider accepted").waitFor();
+      assert.equal(await input.inputValue(), "");
+      assert.equal(
+        await p.evaluate(() => window.updateSent.key),
+        provider.toLowerCase() + "-key",
+      );
+      await shot("steer-" + provider);
+    }
+    await p
+      .locator("aside")
+      .getByText("Retry failed requests", { exact: true })
+      .click();
     await p.getByTitle("Hide sidebar").click();
     assert.equal(await p.locator("aside:visible").count(), 0);
     await p.getByTitle("Show sidebar").click();

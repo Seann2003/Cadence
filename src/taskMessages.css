@@ -1,0 +1,95 @@
+.taskMessages {
+  overflow-wrap: anywhere;
+}
+.taskMessages .shareReplies {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 4px;
+}
+.shareReplies input {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+.taskMessages textarea.form-control {
+  margin-top: 7px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  resize: vertical;
+  font-weight: 400;
+}
+.taskUpdate {
+  max-width: 90%;
+  width: fit-content;
+  margin: 18px 0 18px auto;
+  font-size: 14px;
+}
+.updateState {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 5px;
+  color: var(--sub);
+  font-size: 12px;
+  margin: 0 5px 4px;
+}
+.taskUpdate details {
+  background: var(--raised);
+  border-radius: 18px;
+  padding: 8px 13px;
+}
+.taskUpdate summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  list-style: none;
+}
+.taskUpdate summary::-webkit-details-marker {
+  display: none;
+}
+.taskUpdate svg,
+.compacted svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--sub);
+}
+.taskUpdate .peer {
+  color: var(--sub);
+  max-width: 46%;
+  flex-shrink: 0;
+}
+.taskUpdate details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.taskUpdate details[open] .previewText {
+  visibility: hidden;
+}
+.updateBody {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px 0;
+}
+.compacted {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 13px;
+  margin: 22px 0;
+}
+.compacted::before,
+.compacted::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.tools .steerAction {
+  border-radius: 15px;
+  padding: 4px 11px;
+  font-size: 13px;
+}

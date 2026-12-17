@@ -45,6 +45,8 @@ pub struct Message {
     pub id: i64,
     pub role: String,
     pub body: String,
+    pub peer: Option<String>,
+    pub delivery: Option<String>,
 }
 pub struct Db(pub Connection);
 type Sql<T> = rusqlite::Result<T>;
@@ -61,7 +63,7 @@ impl Db {
         let version: i32 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 7 {
+        if version > 8 {
             return Err("This database needs a newer Cadence version.".into());
         }
         c.execute_batch(
@@ -148,8 +150,28 @@ impl Db {
             )
             .map_err(crate::err)?;
         }
+        if version < 8 {
+            tx.execute_batch(
+                "
+              ALTER TABLE messages ADD COLUMN ticket TEXT;
+              ALTER TABLE messages ADD COLUMN peer TEXT;
+              ALTER TABLE messages ADD COLUMN delivery TEXT;
+              CREATE UNIQUE INDEX receipts ON messages(ticket,role) WHERE ticket IS NOT NULL;
+              CREATE INDEX pending_delivery ON messages(task) WHERE delivery='sending';
+              CREATE TABLE task_links(
+                source TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+                target TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+                PRIMARY KEY(source,target), CHECK(source<>target));
+              CREATE TRIGGER unlink_provider AFTER UPDATE OF provider ON tasks
+                WHEN new.provider<>old.provider BEGIN
+                DELETE FROM task_links WHERE source=new.id OR target=new.id; END;
+              PRAGMA user_version=8;",
+            )
+            .map_err(crate::err)?;
+        }
         tx.execute_batch(
-            "CREATE TEMP TABLE current_account(id INTEGER PRIMARY KEY, owner TEXT NOT NULL,resets INTEGER);
+            "UPDATE messages SET delivery='unconfirmed' WHERE delivery='sending';
+            CREATE TEMP TABLE current_account(id INTEGER PRIMARY KEY, owner TEXT NOT NULL,resets INTEGER);
             CREATE INDEX IF NOT EXISTS runs_by_task ON runs(task);
             CREATE TEMP VIEW occupied_slots AS SELECT repo,status FROM tasks
               WHERE status IN ('Starting','Running','Approval','Stopping','Detached')
@@ -282,13 +304,15 @@ impl Db {
     }
     pub fn messages(&self, id: &str, before: Option<i64>) -> Sql<Vec<Message>> {
         let mut statement = self.0.prepare(
-            "SELECT id,role,body FROM messages WHERE task=? AND id<? ORDER BY id DESC LIMIT 61",
+            "SELECT id,role,body,peer,delivery FROM messages WHERE task=? AND id<? ORDER BY id DESC LIMIT 61",
         )?;
         let rows = statement.query_map(params![id, before.unwrap_or(i64::MAX)], |r| {
             Ok(Message {
                 id: r.get(0)?,
                 role: r.get(1)?,
                 body: r.get(2)?,
+                peer: r.get(3)?,
+                delivery: r.get(4)?,
             })
         })?;
         rows.collect()
@@ -498,7 +522,7 @@ mod tests {
         db.0.execute("UPDATE tasks SET tokens=20", []).unwrap();
         assert!(db.queue("q", "action", "over limit", false).is_err());
         assert!(db.queue("s", "action", "uncertain", false).is_err());
-        db.0.execute_batch("PRAGMA user_version=8").unwrap();
+        db.0.execute_batch("PRAGMA user_version=9").unwrap();
         drop(db);
         assert!(Db::open(&path).is_err());
     }

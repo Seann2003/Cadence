@@ -156,6 +156,7 @@ impl Mode {
                 "--output-format",
                 "stream-json",
                 "--verbose",
+                "--replay-user-messages",
                 "--disable-slash-commands",
                 "--safe-mode",
                 "--no-chrome",
@@ -653,9 +654,9 @@ impl Turn<'_> {
         let mut counted = HashSet::new();
         let mut last_request: Option<(String, i64)> = None;
         let mut estimate = 0i64;
-        let prior = session.db(|d| d.task(session.id))?.tokens.unwrap_or(0);
+        let mut prior = session.db(|d| d.task(session.id))?.tokens.unwrap_or(0);
         let update_tokens =
-            |n: i64, completed: Option<(&Value, Option<(&str, i64)>)>| -> Result<()> {
+            |prior: i64, n: i64, completed: Option<(&Value, Option<(&str, i64)>)>| -> Result<()> {
                 let total = prior.checked_add(n).ok_or("Invalid Claude usage.")?;
                 session.db(|d| {
                     let tx = d.0.unchecked_transaction()?;
@@ -671,11 +672,19 @@ impl Turn<'_> {
                 (session.notify)();
                 Ok(())
             };
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        let mut steering = None::<String>;
+        let mut followup = false;
+        let mut deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         loop {
             let v = tokio::select! {
                 biased;
                 input=rx.recv()=>match input {
+                    Some(Input::Steer(ticket,text))=>{
+                        write(&mut pipe,json!({"type":"user","uuid":ticket,"message":{"role":"user","content":text},
+                            "parent_tool_use_id":null,"session_id":self.id})).await?;
+                        steering=Some(ticket);
+                        continue
+                    }
                     Some(Input::Reply(key,allow))=>{
                         let Some((id,input))=pending.remove(&key) else {continue};
                         let allow=allow && safe_target(self.path,&input);
@@ -686,7 +695,7 @@ impl Turn<'_> {
                     }
                     _=>return Ok("Stopped")
                 },
-                _=tokio::time::sleep_until(deadline),if !ready=>return Err("Claude did not finish starting.".into()),
+                _=tokio::time::sleep_until(deadline),if !ready || followup=>return Err("Claude did not confirm the next turn.".into()),
                 msg=frame(&mut reader,&mut bytes)=>msg?,
             };
             bytes.clear();
@@ -709,11 +718,13 @@ impl Turn<'_> {
                     }
                     self.mode
                         .check_init(&v, self.path, self.expected, self.agents)?;
-                    activity = Some(crate::agents::Activity::start(
-                        session,
-                        "Claude",
-                        &v["model"],
-                    )?);
+                    if activity.is_none() {
+                        activity = Some(crate::agents::Activity::start(
+                            session,
+                            "Claude",
+                            &v["model"],
+                        )?);
+                    }
                     if !session.review {
                         session.db(|d| {
                             d.0.execute(
@@ -723,7 +734,20 @@ impl Turn<'_> {
                         })?;
                     }
                     ready = true;
-                    session.state("Running")?;
+                    session.builder_ready()?;
+                }
+                Some("user")
+                    if ready
+                        && v["isReplay"] == true
+                        && v["session_id"] == self.id
+                        && v["parent_tool_use_id"].is_null()
+                        && v["agent_id"].is_null() =>
+                {
+                    if let Some(ticket) = steering.as_deref().filter(|id| v["uuid"] == **id) {
+                        session.receipt(ticket, "accepted")?;
+                        steering = None;
+                        followup = false;
+                    }
                 }
                 Some("control_request") => {
                     let id = v["request_id"]
@@ -785,11 +809,15 @@ impl Turn<'_> {
                     }
                 }
                 Some("system")
-                    if ready && !session.review && v["subtype"] == "compact_boundary" =>
+                    if ready
+                        && !session.review
+                        && v["subtype"] == "compact_boundary"
+                        && v["session_id"] == self.id
+                        && v["parent_tool_use_id"].is_null()
+                        && v["agent_id"].is_null() =>
                 {
-                    session.db(|db| crate::meter::clear_context(&db.0, session.id))?;
+                    session.compacted()?;
                     last_request = None;
-                    (session.notify)();
                 }
                 Some("assistant") if ready => {
                     let msg = &v["message"];
@@ -797,7 +825,7 @@ impl Turn<'_> {
                         if counted.insert(id.to_owned()) {
                             estimate = estimate.checked_add(n).ok_or("Invalid Claude usage.")?;
                             last_request = msg["model"].as_str().map(|model| (model.to_owned(), n));
-                            update_tokens(estimate, None)?;
+                            update_tokens(prior, estimate, None)?;
                         }
                     }
                     for block in v["message"]["content"].as_array().into_iter().flatten() {
@@ -826,7 +854,7 @@ impl Turn<'_> {
                                 },
                             )
                         });
-                        update_tokens(n, Some((&v, last)))?;
+                        update_tokens(prior, n, Some((&v, last)))?;
                     }
                     if v["subtype"] != "success" || v["is_error"] != false {
                         return Err(
@@ -846,12 +874,36 @@ impl Turn<'_> {
                         },
                         text,
                     )?;
+                    // A steer at the final response boundary is queued by Claude
+                    // as another command in this same process. Never resubmit it.
+                    if steering.is_some() && !followup {
+                        followup = true;
+                        ready = false;
+                        prior = session.db(|d| d.task(session.id))?.tokens.unwrap_or(0);
+                        estimate = 0;
+                        counted.clear();
+                        last_request = None;
+                        deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+                        continue;
+                    }
+                    session.finish_updates(text);
                     return Ok("Finished");
                 }
                 _ => {}
             }
         }
     }
+}
+
+#[cfg(test)]
+pub async fn steer_fixture(
+    session: &Session<'_>,
+    path: &Path,
+    goal: &str,
+    rx: UnboundedReceiver<Input>,
+) -> Result<&'static str> {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qa/claude_fixture.py");
+    run_verified(session, &fixture, path, goal, rx, VERSION, false).await
 }
 
 #[cfg(test)]
@@ -1009,6 +1061,7 @@ mod tests {
                 Live {
                     tx,
                     requests: vec![],
+                    steer_key: None,
                 },
             );
             let s = Session {

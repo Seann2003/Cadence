@@ -24,7 +24,19 @@ export type Task = {
   effort: string | null;
   fast: boolean;
 };
-export type Message = { id: number; role: string; body: string };
+export type Message = {
+  id: number;
+  role: string;
+  body: string;
+  peer?: string | null;
+  delivery?:
+    | "accepted"
+    | "sending"
+    | "unconfirmed"
+    | "rejected"
+    | "local"
+    | null;
+};
 export type Approval = {
   key: string;
   command: string;
@@ -42,6 +54,9 @@ export type Policy = {
   cross_review: boolean;
 };
 export type Snapshot = {
+  sending?: Record<string, number>;
+  steering?: Record<string, string>;
+  links?: [string, string][];
   meters?: Record<string, import("./Metering").Meter>;
   policies: Record<string, Policy>;
   claude: string | null;
@@ -80,8 +95,7 @@ export const folder = (path: string) => path.split("/").at(-1);
 
 // Preserve the chronological boundary around every permission, error and reply.
 export function timeline(messages: Message[]) {
-  const rows: { id: number; role: string; body: string; events: string[] }[] =
-    [];
+  const rows: (Message & { events: string[] })[] = [];
   for (const message of messages) {
     const previous = rows.at(-1);
     if (message.role === "activity" && previous?.role === "activity")

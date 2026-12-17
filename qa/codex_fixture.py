@@ -72,6 +72,23 @@ if goal == "accept" or opts.get("model"):
     assert turn["effort"] == "high"
 send(id=4,result={"turn": {"id":"turn"}})
 base = {"threadId":thread,"turnId":"turn"}
+if goal in ("steer", "reject"):
+    steer = json.loads(input())
+    assert steer["method"] == "turn/steer"
+    assert steer["params"]["threadId"] == thread and steer["params"]["expectedTurnId"] == "turn"
+    text = steer["params"]["input"][0]["text"]
+    assert text == "check tests" or "Claude findings" in text
+    if goal == "reject":
+        send(id=steer["id"], error={"message": "Turn already ended"})
+    else:
+        send(id=steer["id"], result={"turnId":"turn"})
+    for target in ["child", thread, thread]:
+        send(method="item/completed", params=dict(threadId=target, turnId="turn",
+             item=dict(id="compact", type="contextCompaction")))
+    send(method="item/completed", params=dict(**base, item=dict(
+        id="msg", type="agentMessage", text="Codex findings", phase="final_answer")))
+    send(method="turn/completed", params=dict(threadId=thread, turn=dict(id="turn", status="completed")))
+    sys.exit()
 if goal in ("accept", "activity"):
     def item(target, item_type, **data):
         send(method="item/completed", params=dict(threadId=target,turnId="turn",

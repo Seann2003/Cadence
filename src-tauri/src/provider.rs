@@ -107,10 +107,12 @@ pub struct Approval {
 pub enum Input {
     Stop,
     Reply(String, bool),
+    Steer(String, String),
 }
 pub struct Live {
     pub tx: mpsc::UnboundedSender<Input>,
     pub requests: Vec<Approval>,
+    pub steer_key: Option<String>,
 }
 impl Live {
     pub fn answer(&mut self, key: &str, allow: bool) -> Result<()> {
@@ -480,7 +482,8 @@ impl Session<'_> {
             .source_session
             .filter(|_| !self.review && previous.is_none());
         let mut reviewer_tokens = 0;
-        let mut answered = false;
+        let mut answer = String::new();
+        let mut steering = None::<String>;
 
         let mut thread = None::<String>;
         let mut turn = None::<String>;
@@ -536,6 +539,14 @@ impl Session<'_> {
             let value = tokio::select! {
             biased;
             input=rx.recv()=>match input{
+            Some(Input::Steer(ticket,text))=>{
+                write(&mut pipe,json!({"method":"turn/steer","id":ticket,"params":{
+                    "threadId":thread,"expectedTurnId":turn,
+                    "input":[{"type":"text","text":text,"text_elements":[]}]
+                }})).await?;
+                steering=Some(ticket);
+                continue
+            }
             Some(Input::Reply(key,allow))=>{
             let Some(id)=pending.remove(&key) else{continue};
             write(&mut pipe,json!({"id":id,"result":{"decision":if allow{"accept"}else{"decline"}}})).await?;
@@ -551,6 +562,18 @@ impl Session<'_> {
             bytes.clear();
             let p = &value["params"];
             if value.get("method").is_none() {
+                if let Some(ticket) = steering.as_deref().filter(|id| value["id"] == **id) {
+                    let status = if value.get("error").is_some() {
+                        "rejected"
+                    } else if value["result"]["turnId"].as_str() == turn.as_deref() {
+                        "accepted"
+                    } else {
+                        "unconfirmed"
+                    };
+                    self.receipt(ticket, status)?;
+                    steering = None;
+                    continue;
+                }
                 // A spawn normally carries only the child ID. Read its name
                 // and role without resuming it or requesting its history.
                 if let Some(child) = value["id"].as_str().and_then(|id| agent_reads.remove(id)) {
@@ -649,7 +672,7 @@ impl Session<'_> {
                                 .ok_or("Missing turn ID")?
                                 .to_owned(),
                         );
-                        self.state("Running")?;
+                        self.builder_ready()?;
                     }
                     _ => unreachable!(),
                 }
@@ -755,12 +778,13 @@ impl Session<'_> {
                     }
                     match item["type"].as_str() {
                         Some("contextCompaction") if !self.review => {
-                            self.db(|db| crate::meter::clear_context(&db.0, self.id))?;
-                            (self.notify)();
+                            self.compacted()?;
                         }
                         Some("agentMessage") => {
                             let body = item["text"].as_str().ok_or("Empty response")?;
-                            answered |= !body.trim().is_empty() && item["phase"] != "commentary";
+                            if !body.trim().is_empty() && item["phase"] != "commentary" {
+                                answer = body.to_owned();
+                            }
                             self.message(if self.review { "reviewer" } else { "assistant" }, body)?
                         }
                         Some("commandExecution") => {
@@ -818,10 +842,13 @@ impl Session<'_> {
                 }
                 "turn/completed" => {
                     return match p["turn"]["status"].as_str() {
-                        Some("completed") if self.review && !answered => {
+                        Some("completed") if self.review && answer.is_empty() => {
                             Err("Review inconclusive. No final answer received.".into())
                         }
-                        Some("completed") => Ok("Finished"),
+                        Some("completed") => {
+                            self.finish_updates(&answer);
+                            Ok("Finished")
+                        }
                         Some("interrupted") => Ok("Interrupted"),
                         _ => Err(redact(
                             p["turn"]["error"]["message"]
@@ -918,6 +945,7 @@ mod tests {
                 Live {
                     tx,
                     requests: vec![],
+                    steer_key: None,
                 },
             );
             db.lock()

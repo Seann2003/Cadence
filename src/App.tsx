@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useCallback,
   useLayoutEffect,
   useRef,
   useState,
@@ -10,6 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   IconWaveform,
+  IconMessages,
   IconEdit,
   IconFolderPlus,
   IconFolder,
@@ -68,6 +70,7 @@ import {
 import { Usage } from "./Usage";
 import { Projects } from "./Projects";
 import { AgentActivity } from "./AgentActivity";
+import { TaskMessages, address } from "./TaskMessages";
 import { Conversation } from "./Conversation";
 import { useInbox, InboxButtons, WorkspaceInbox, type Source } from "./Inbox";
 import { GitDock, Repository, type Tab } from "./Repository";
@@ -264,6 +267,11 @@ function App() {
       setSettings(await invoke<Policy>("project_policy", { repo: project }));
       open("Project settings");
     });
+  const [expectedTurn, setExpectedTurn] = useState("");
+  const steerKey =
+    task?.status === "Running" && !info?.atCap && !data.meters?.[id]?.at_cap
+      ? data.steering?.[id]
+      : undefined;
   const canSend =
     !!task &&
     !active(task) &&
@@ -437,7 +445,7 @@ function App() {
     return () => {
       ignore = true;
     };
-  }, [id, before, historyVersion]);
+  }, [id, before, historyVersion, data.sending?.[id]]);
   useEffect(() => {
     if (feed.current)
       feed.current.scrollTop = before ? 0 : feed.current.scrollHeight;
@@ -528,16 +536,36 @@ function App() {
       close();
     });
   const send = () => {
-    if (canSend && draft.trim()) {
+    if (steerKey && draft.trim() && !busy) {
+      setPending(draft);
+      setExpectedTurn(steerKey);
+      open("Steer " + provider + "?");
+    } else if (canSend && draft.trim()) {
       setPending(draft.trim());
       open("Run with " + provider + "?");
     }
   };
-  function editDraft(text: string) {
-    drafts.current.set(id, text);
-    setDraft(text);
-    invoke("draft", { id, text }).catch((e) => fail(String(e)));
-  }
+  const editDraft = useCallback(
+    (text: string) => {
+      drafts.current.set(id, text);
+      setDraft(text);
+      invoke("draft", { id, text }).catch((e) => fail(String(e)));
+    },
+    [id],
+  );
+  const appendUpdate = useCallback(
+    (value: string) => {
+      const text = editor.current?.value ?? "";
+      const next = text ? text + "\n\n" + value : value;
+      if (next.length > 16000) {
+        fail("The combined draft would exceed 16,000 characters.");
+        return;
+      }
+      editDraft(next);
+      editor.current?.focus();
+    },
+    [editDraft],
+  );
   useEffect(() => {
     const el = editor.current;
     if (el) {
@@ -752,6 +780,17 @@ function App() {
           <div className="grow" data-tauri-drag-region />
           {task && (
             <>
+              <button
+                className={
+                  "ic " +
+                  (data.links?.some(([from]) => from === id) ? "accent" : "")
+                }
+                title="Task messages"
+                aria-label="Task messages"
+                onClick={() => open("Task messages")}
+              >
+                <IconMessages />
+              </button>
               {task.agent_count > 0 && !modal && (
                 <AgentActivity key={task.id} task={task} />
               )}
@@ -934,7 +973,7 @@ function App() {
                     </button>
                   </div>
                 )}
-                <Conversation messages={messages} />
+                <Conversation messages={messages} useDraft={appendUpdate} />
                 {before && (
                   <button className="btn" onClick={() => setPages([])}>
                     Back to latest
@@ -1063,7 +1102,11 @@ function App() {
                     value={draft}
                     maxLength={16000}
                     rows={2}
-                    placeholder="Ask anything, or reference a file…"
+                    placeholder={
+                      steerKey
+                        ? "Steer " + provider + " while it works…"
+                        : "Ask anything, or reference a file…"
+                    }
                     onChange={(e) => editDraft(e.target.value)}
                     onKeyDown={(e) => {
                       if (
@@ -1128,6 +1171,15 @@ function App() {
                     >
                       <IconMicrophone />
                     </button>
+                    {steerKey && (
+                      <button
+                        className="btn primary steerAction"
+                        disabled={busy || !draft.trim()}
+                        onClick={send}
+                      >
+                        Steer
+                      </button>
+                    )}
                     {active(task) ? (
                       <button
                         className="roundAction stop"
@@ -1858,6 +1910,60 @@ function App() {
               </form>
             </>
           )}
+          {modal === "Task messages" && task && (
+            <TaskMessages
+              task={task}
+              data={data}
+              perform={perform}
+              busy={busy}
+              close={close}
+              actionId={actionId}
+            />
+          )}
+          {modal === "Steer " + provider + "?" && task && (
+            <>
+              <p>
+                Send this update to {provider} in the active task.{" "}
+                {isClaude &&
+                  "Claude may use a follow-up turn if the current one finishes first. "}
+                Additional usage may incur charges.
+              </p>
+              <pre className="command">{pending}</pre>
+              <p className={task.mode === "dangerous" ? "red" : ""}>
+                {modeDetails(task.mode, isClaude)}
+              </p>
+              {steerKey !== expectedTurn && (
+                <p className="amber">
+                  This turn is no longer available. Your draft is saved.
+                </p>
+              )}
+              <button
+                className="btn primary"
+                disabled={busy || steerKey !== expectedTurn}
+                onClick={() =>
+                  perform(async () => {
+                    await invoke("send_update", {
+                      address: address(task, task),
+                      key: expectedTurn,
+                      body: pending,
+                      action: actionId(),
+                    });
+                    if (
+                      drafts.current.get(id) === pending ||
+                      !drafts.current.has(id)
+                    ) {
+                      drafts.current.delete(id);
+                      setDraft("");
+                    }
+                    setPages([]);
+                    close();
+                  })
+                }
+              >
+                Steer {provider}
+              </button>
+            </>
+          )}
           {modal === "Run with " + provider + "?" && (
             <>
               <p>
@@ -1865,6 +1971,12 @@ function App() {
                 {folder(task.repo)}? Your signed-in account may incur charges.
               </p>
               {modelSummary}
+              {data.links?.some(([from]) => from === id) && (
+                <p className="amber">
+                  Final reply sharing is on for this task. Manage destinations
+                  in Task messages.
+                </p>
+              )}
               <pre className="command">{pending}</pre>
               {isClaude && (
                 <label className="small">
@@ -1909,7 +2021,8 @@ function App() {
             <>
               <p>
                 Remove local messages and the draft, then start with a fresh
-                session. Your project files, usage and provider history remain.
+                session. Task links are removed. Copies in other conversations,
+                project files, usage and provider history remain.
               </p>
               <button
                 className="btn red"

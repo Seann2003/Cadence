@@ -1,6 +1,7 @@
 mod agents;
 mod claude;
 mod cleanup;
+mod communication;
 mod dictation;
 mod git_panel;
 mod github;
@@ -219,6 +220,8 @@ fn snapshot(state: State<Shared>) -> Result<Value> {
     let concurrency = scheduling::limit(&db)?;
     let meters = meter::snapshot(&db).map_err(err)?;
     let tasks = db.for_list().map_err(err)?;
+    let links = communication::links(&db)?;
+    let sending = communication::sending(&db)?;
     let mut stmt =
         db.0.prepare("SELECT path FROM projects ORDER BY rowid DESC")
             .map_err(err)?;
@@ -243,11 +246,16 @@ fn snapshot(state: State<Shared>) -> Result<Value> {
     drop(stmt);
     drop(db);
     let live = state.live.lock().unwrap();
+    let steering: HashMap<_, _> = live
+        .iter()
+        .filter_map(|(id, run)| run.steer_key.as_ref().map(|key| (id, key)))
+        .collect();
     let approvals: HashMap<_, _> = live.iter().map(|(k, v)| (k, &v.requests)).collect();
     let paths = state.providers.lock().unwrap();
     let codex = binary(&paths, "codex");
     let claude = binary(&paths, "claude");
     Ok(json!({
+        "steering": steering, "links": links, "sending": sending,
         "meters": meters, "local_projects": local_projects, "policies": policies,
         "claude": claude.as_deref().ok().and_then(claude::version),
         "claude_error": claude.as_ref().err(),
@@ -689,6 +697,8 @@ fn erase(state: State<Shared>, app: AppHandle, id: String) -> Result<()> {
     meter::clear_context(&tx, &id).map_err(err)?;
     tx.execute("DELETE FROM agent_activity WHERE task=?", [&id])
         .map_err(err)?;
+    tx.execute("DELETE FROM task_links WHERE source=?1 OR target=?1", [&id])
+        .map_err(err)?;
     tx.execute("DELETE FROM messages WHERE task=?", [&id])
         .map_err(err)?;
     tx.execute(
@@ -714,13 +724,10 @@ fn respond(state: State<Shared>, id: String, key: String, allow: bool) -> Result
 }
 #[tauri::command]
 fn stop(state: State<Shared>, id: String) -> Result<()> {
-    state
-        .live
-        .lock()
-        .unwrap()
-        .get(&id)
-        .ok_or("Session ended.")?
-        .tx
+    let mut live = state.live.lock().unwrap();
+    let run = live.get_mut(&id).ok_or("Session ended.")?;
+    run.steer_key = None;
+    run.tx
         .send(Input::Stop)
         .map_err(|_| "Session ended.".into())
 }
@@ -891,6 +898,7 @@ fn submit_run(
             Live {
                 tx,
                 requests: vec![],
+                steer_key: None,
             },
         );
     }
@@ -1010,6 +1018,9 @@ fn submit_run(
             ) {
                 eprintln!("Unable to persist final state: {e}")
             }
+            if let Err(e) = communication::interrupted(&db, &id) {
+                eprintln!("Unable to settle pending message: {e}")
+            }
             live.remove(&id);
         }
         s.slots_changed.notify_waiters();
@@ -1069,6 +1080,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            communication::link_task,
+            communication::send_update,
             agents::agent_activity,
             git_panel::git_panel,
             github::github_request,
