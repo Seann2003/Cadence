@@ -2,9 +2,18 @@
 
 A local macOS desktop built with Tauri, React, SQLite, Tabler Core and Tabler Icons. The Graphite layout uses the [XY-Zed](https://github.com/zarifpour/xy-zed) palette by Daniel Zarifpour, with locally bundled IBM Plex Sans and Lilex from [Zed’s font assets](https://github.com/zed-industries/zed/tree/d4b102c50767f554c14c0744eb3b71f249d33d3a/assets/fonts). The [theme license](public/XY-Zed-LICENSE.txt) and [IBM Plex](public/fonts/license.txt) and [Lilex](public/fonts/OFL.txt) licenses ship with the assets.
 
-## Try it
+## Install on macOS
 
-Open [Cadence.app](src-tauri/target/release/bundle/macos/Cadence.app) on this Mac. The locally signed bundle is built for Apple Silicon.
+Requires an Apple Silicon Mac (M series) running macOS 13 or later.
+
+1. [Download the latest release](https://github.com/Seann2003/Cadence/releases/latest). Choose the **macOS arm64 DMG** under **Assets**.
+2. Open the DMG, drag **Cadence** to **Applications**, then eject the disk image.
+3. Open **Cadence** from Applications. This build is ad hoc signed and has no Apple notarization. If macOS says it can’t verify the developer, check the download against the release checksum. If you trust the build, go to **System Settings → Privacy & Security → Open Anyway** and confirm.
+4. In **Agent setup**, choose a coding agent and follow its sign-in instructions. For Git and updated Codex or Claude Code verification, install Apple’s Command Line Tools with `xcode-select --install` in Terminal if needed.
+
+To update, choose **Quit when idle** from the Cadence menu bar icon. Wait for Cadence to quit before replacing the app in Applications. Closing the window alone can leave tasks running.
+
+## Try it
 
 On first launch, **Agent setup** groups detected tools and saved logins above other available agents. Detection is local. A saved login can expire. Nothing is downloaded or signed in until you choose it. Select **Continue** to skip any or all setup. Reopen it from the robot icon above the sidebar, including on Macs with existing projects. **Recheck agents** refreshes the list after changes in Terminal.
 
