@@ -28,6 +28,9 @@ pub struct Task {
     pub last_message_id: Option<i64>,
     pub has_thread: bool,
     pub local: bool,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub fast: bool,
     #[serde(skip)]
     pub thread: Option<String>,
 }
@@ -52,7 +55,7 @@ impl Db {
         let version: i32 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 3 {
+        if version > 4 {
             return Err("This database needs a newer Cadence version.".into());
         }
         c.execute_batch(
@@ -98,6 +101,17 @@ impl Db {
               identity TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('supervised','read-only')),
               setup TEXT NOT NULL, claude_trusted INTEGER NOT NULL);
             PRAGMA user_version=3;").map_err(|e| e.to_string())?;
+        }
+        if version < 4 {
+            crate::meter::migrate(&tx).map_err(|e| e.to_string())?;
+            tx.execute_batch("
+            ALTER TABLE tasks ADD COLUMN model TEXT;
+            ALTER TABLE tasks ADD COLUMN effort TEXT;
+            ALTER TABLE tasks ADD COLUMN fast INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE tasks ADD COLUMN running_provider TEXT;
+            ALTER TABLE project_settings ADD COLUMN concurrency INTEGER CHECK(concurrency BETWEEN 1 AND 10);
+            ALTER TABLE project_settings ADD COLUMN cross_review INTEGER NOT NULL DEFAULT 0;
+            PRAGMA user_version=4;").map_err(|e|e.to_string())?;
         }
         tx.execute_batch(
             "CREATE TEMP TABLE current_account(id INTEGER PRIMARY KEY, owner TEXT NOT NULL,resets INTEGER);
@@ -199,12 +213,12 @@ impl Db {
     pub fn task(&self, id: &str) -> Sql<Task> {
         self.0.query_row("SELECT id,tasks.repo,base,title,status,budget,tokens,warned,draft,thread,
             provider,mode_override,coalesce(mode_override,mode,'supervised'),setup_pending,
-            cleaned_source IS NOT NULL,(SELECT max(id) FROM messages WHERE task=tasks.id),thread IS NOT NULL,local
+            cleaned_source IS NOT NULL,(SELECT max(id) FROM messages WHERE task=tasks.id),thread IS NOT NULL,local,model,effort,fast
             FROM tasks LEFT JOIN project_settings USING(repo) WHERE id=?", [id], |r| Ok(Task {
             id:r.get(0)?,repo:r.get(1)?,base:r.get(2)?,title:r.get(3)?,status:r.get(4)?,
             budget:r.get(5)?,tokens:r.get(6)?,warned:r.get(7)?,draft:r.get(8)?,thread:r.get(9)?,
             provider:r.get(10)?,mode_override:r.get(11)?,mode:r.get(12)?,setup_pending:r.get(13)?,
-            cleaned:r.get(14)?,last_message_id:r.get(15)?,has_thread:r.get(16)?,local:r.get(17)?
+            cleaned:r.get(14)?,last_message_id:r.get(15)?,has_thread:r.get(16)?,local:r.get(17)?,model:r.get(18)?,effort:r.get(19)?,fast:r.get(20)?
         }))
     }
     pub fn local_stamp(&self, repo: &str) -> Sql<Option<String>> {
@@ -223,7 +237,7 @@ impl Db {
     }
     pub fn messages(&self, id: &str, before: Option<i64>) -> Sql<Vec<Message>> {
         let mut statement = self.0.prepare(
-            "SELECT id,role,body FROM messages WHERE task=? AND id<? ORDER BY id DESC LIMIT 60",
+            "SELECT id,role,body FROM messages WHERE task=? AND id<? ORDER BY id DESC LIMIT 61",
         )?;
         let rows = statement.query_map(params![id, before.unwrap_or(i64::MAX)], |r| {
             Ok(Message {
@@ -253,7 +267,19 @@ impl Db {
         )?;
         Ok(())
     }
+    #[cfg(test)]
     pub fn queue(&mut self, id: &str, action: &str, prompt: &str, review: bool) -> Result<bool> {
+        self.enqueue(id, action, prompt, review, None)
+    }
+    pub fn enqueue(
+        &mut self,
+        id: &str,
+        action: &str,
+        prompt: &str,
+        review: bool,
+        receiver: Option<&str>,
+    ) -> Result<bool> {
+        crate::meter::admit(self, id)?;
         let run = || -> Sql<bool> {
             let tx = self.0.unchecked_transaction()?;
             if tx
@@ -272,7 +298,7 @@ impl Db {
                 AND (instr(a.repo||'/',b.repo||'/')=1 OR instr(b.repo||'/',a.repo||'/')=1))",[id],|r|r.get::<_,bool>(0))? {
                 return Err(rusqlite::Error::InvalidQuery);
             }
-            let n=tx.execute("UPDATE tasks SET status='Queued',review_key=NULL,draft=CASE WHEN ? THEN draft ELSE '' END WHERE id=? AND status IN ('Ready','Finished','Failed','Stopped','Interrupted') AND (budget=0 OR COALESCE(tokens,0)<budget)",params![review,id])?;
+            let n=tx.execute("UPDATE tasks SET status='Queued',running_provider=?,review_key=NULL,draft=CASE WHEN ? THEN draft ELSE '' END WHERE id=? AND status IN ('Ready','Finished','Failed','Stopped','Interrupted') AND (budget=0 OR COALESCE(tokens,0)<budget)",params![receiver,review,id])?;
             if n == 0 {
                 return Err(rusqlite::Error::QueryReturnedNoRows);
             }
@@ -409,7 +435,7 @@ mod tests {
         db.0.execute("UPDATE tasks SET tokens=20", []).unwrap();
         assert!(db.queue("q", "action", "over limit", false).is_err());
         assert!(db.queue("s", "action", "uncertain", false).is_err());
-        db.0.execute_batch("PRAGMA user_version=4").unwrap();
+        db.0.execute_batch("PRAGMA user_version=5").unwrap();
         drop(db);
         assert!(Db::open(&path).is_err());
     }

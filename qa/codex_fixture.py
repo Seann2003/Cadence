@@ -47,7 +47,12 @@ if request["method"] == "thread/resume":
 send(id=3, result={**opts, "thread": {"id": thread}, "sandbox": {
     "type": "readOnly" if readonly else "workspaceWrite", "networkAccess": False, "writableRoots": []}})
 send(method="account/rateLimits/updated",params={"rateLimits":{"primary":{"usedPercent":91,"resetsAt":int(time.time())+3600}}})
-goal = receive("turn/start")["input"][0]["text"]
+turn = receive("turn/start")
+goal = turn["input"][0]["text"]
+if goal == "accept" or opts.get("model"):
+    assert opts["model"] == turn["model"] == "test-model"
+    assert opts["serviceTier"] == turn["serviceTier"] == "priority"
+    assert turn["effort"] == "high"
 send(id=4,result={"turn": {"id":"turn"}})
 base = {"threadId":thread,"turnId":"turn"}
 if goal == "malformed":

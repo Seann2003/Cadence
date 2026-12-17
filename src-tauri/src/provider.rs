@@ -279,6 +279,36 @@ async fn handshake(
     Ok(format!("{:x}", Sha256::digest(identity.to_string())))
 }
 
+pub async fn models(binary: &Path) -> Result<Value> {
+    if !verified(binary) {
+        return Err("Codex changed. Repeat the privacy check.".into());
+    }
+    let tmp = tempfile::tempdir().map_err(error)?;
+    let path = tmp.path().canonicalize().map_err(error)?;
+    let mut child = spawn(binary, &path)?;
+    let mut pipe = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let result=timeout(Duration::from_secs(20),async {
+        handshake(&path,&mut pipe,&mut reader).await?;
+        let mut models=vec![];
+        let mut cursor=Value::Null;
+        for id in 6..16 {
+            write(&mut pipe,json!({"method":"model/list","id":id,"params":{"modelProvider":"openai","limit":100,"cursor":cursor}})).await?;
+            let data=reply(&mut reader,id).await?;
+            models.extend(data["data"].as_array().ok_or("Invalid Codex catalog.")?.iter().cloned());
+            cursor=data["nextCursor"].clone();
+            if cursor.is_null(){return Ok(Value::Array(models))}
+        }
+        Err("Codex returned an incomplete catalog.".into())
+    }).await;
+    drop(pipe);
+    drop(reader);
+    if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
+        let _ = child.kill().await;
+    }
+    result.map_err(|_| "Model discovery timed out.")?
+}
+
 pub async fn refresh_limits(binary: &Path, db: &Mutex<Db>) -> Result<()> {
     let tmp = tempfile::tempdir().map_err(error)?;
     let path = tmp.path().canonicalize().map_err(error)?;
@@ -385,6 +415,15 @@ impl Session<'_> {
         };
         self.db(|d| d.account(&owner))?;
         let mut opts = json!({"cwd":path,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"workspace-write","modelProvider":"openai"});
+        let chosen = task.model.as_ref().filter(|_| task.provider == "codex");
+        if let Some(model) = chosen {
+            opts["model"] = json!(model);
+            opts["serviceTier"] = if task.fast {
+                json!("priority")
+            } else {
+                Value::Null
+            };
+        }
         if read_only {
             opts["approvalPolicy"] = json!("never");
             opts["sandbox"] = json!("read-only");
@@ -435,6 +474,18 @@ impl Session<'_> {
                         if !supervised(res, path, read_only) {
                             return Err("Codex could not enforce the requested workspace and supervised permissions.".into());
                         }
+                        if chosen.is_some_and(|m| res["model"].as_str() != Some(m.as_str())) {
+                            return Err(
+                                "Codex did not confirm the selected model. Refresh the model list."
+                                    .into(),
+                            );
+                        }
+                        if chosen.is_some() && task.fast && res["serviceTier"] != "priority" {
+                            return Err(
+                                "Codex did not confirm Fast mode. Choose Standard to continue."
+                                    .into(),
+                            );
+                        }
                         let id = res["thread"]["id"].as_str().ok_or("Missing thread ID")?;
                         if previous.as_ref().is_some_and(|s| s != id) {
                             return Err("Mismatched Codex session.".into());
@@ -448,7 +499,17 @@ impl Session<'_> {
                             })?;
                         }
                         thread = Some(id.to_owned());
-                        write(&mut pipe,json!({"method":"turn/start","id":4,"params":{"threadId":id,"input":[{"type":"text","text":goal,"text_elements":[]}]}})).await?;
+                        let mut turn_params = json!({"threadId":id,"input":[{"type":"text","text":goal,"text_elements":[]}]});
+                        if let Some(model) = chosen {
+                            turn_params["model"] = json!(model);
+                            turn_params["effort"] = json!(task.effort);
+                            turn_params["serviceTier"] = opts["serviceTier"].clone();
+                        }
+                        write(
+                            &mut pipe,
+                            json!({"method":"turn/start","id":4,"params":turn_params}),
+                        )
+                        .await?;
                     }
                     4 => {
                         turn = Some(
@@ -543,6 +604,10 @@ impl Session<'_> {
                         continue;
                     }
                     match item["type"].as_str() {
+                        Some("contextCompaction") if !self.review => {
+                            self.db(|db| crate::meter::clear_context(&db.0, self.id))?;
+                            (self.notify)();
+                        }
                         Some("agentMessage") => {
                             let body = item["text"].as_str().ok_or("Empty response")?;
                             answered |= !body.trim().is_empty() && item["phase"] != "commentary";
@@ -592,7 +657,11 @@ impl Session<'_> {
                             reviewer_tokens=reviewer_tokens.max(n);
                             d.0.execute("UPDATE tasks SET tokens=coalesce(tokens,0)+? WHERE id=?",params![delta,self.id])
                         }else{
-                            d.0.execute("UPDATE tasks SET tokens=coalesce(tokens,0)+max(0,?1-builder_tokens),builder_tokens=max(builder_tokens,?1) WHERE id=?2",params![n,self.id])
+                            let tx=d.0.unchecked_transaction()?;
+                            crate::meter::codex(&tx,self.id,&p["tokenUsage"])?;
+                            let changed=tx.execute("UPDATE tasks SET tokens=coalesce(tokens,0)+max(0,?1-builder_tokens),builder_tokens=max(builder_tokens,?1) WHERE id=?2",params![n,self.id])?;
+                            tx.commit()?;
+                            Ok(changed)
                         }
                     })?;
                     (self.notify)()
@@ -666,6 +735,9 @@ mod tests {
                 .unwrap()
                 .prepare(id, "repo", "abc", id, 100)
                 .unwrap();
+            if id == "accept" {
+                db.lock().unwrap().0.execute("UPDATE tasks SET model='test-model',effort='high',fast=1 WHERE id='accept'",[]).unwrap();
+            }
             let s = Session {
                 db: &db,
                 live: &live,

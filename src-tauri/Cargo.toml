@@ -19,6 +19,11 @@ regex = "1"
 libc = "0.2"
 sha2 = "0.10"
 tempfile = "3"
+time = { version = "0.3", features = ["parsing"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = {version="0.3", default-features=false, features= ["NSApplication", "NSResponder"] }
 
 [profile.dev]
 debug = 0

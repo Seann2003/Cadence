@@ -15,8 +15,8 @@ import {
   IconLoader2,
   IconClock,
   IconCircleCheck,
-  IconBrandOpenai,
-  IconBrandClaude,
+  IconPaperclip,
+  IconMicrophone,
   IconSettings,
   IconShieldCheck,
   IconTerminal2,
@@ -55,6 +55,9 @@ import { Projects } from "./Projects";
 import { Conversation } from "./Conversation";
 import { Diff } from "./Diff";
 import "./graphite.css";
+import { ModelPicker, modelLabel } from "./ModelPicker";
+import { Privacy } from "./Privacy";
+import { Metering, ContextWarning } from "./Metering";
 
 // macOS WebViews may not expose randomUUID for a custom URL scheme.
 function actionId() {
@@ -177,7 +180,8 @@ function App() {
     [draft, setDraft] = useState("");
   const [limit, setLimit] = useState(0),
     [pending, setPending] = useState(""),
-    [page, setPage] = useState(0);
+    [pages, setPages] = useState<number[]>([]),
+    [hasOlder, older] = useState(false);
   const [focusMode, focus] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null),
     feed = useRef<HTMLDivElement>(null),
@@ -213,6 +217,10 @@ function App() {
   const isClaude = task?.provider === "claude";
   const provider = providerName(task?.provider);
   const locked = ["Check workspace", "Detached"].includes(task?.status);
+  const [reviewer, setReviewer] = useState("");
+  const receiver = reviewer || task?.provider;
+  const receiverReady = receiver === "claude" ? data.claude : data.provider;
+  const receiverNeedsTrust = receiver === "claude" && !policy?.claude_trusted;
   const needsTrust = isClaude && !policy?.claude_trusted;
   const setup = (task?.setup_pending || task?.cleaned) && policy?.setup;
   const providerError = isClaude ? data.claude_error : data.error;
@@ -225,12 +233,14 @@ function App() {
     !!task &&
     !active(task) &&
     !info.atCap &&
+    !data.meters?.[id]?.at_cap &&
     !locked &&
     task.status !== "Preparing" &&
     !!(isClaude ? data.claude : data.provider);
   const req = id && data.approvals[id]?.[0];
   const visible = filter ? data.tasks.filter(needs) : here;
   const close = () => {
+    setReviewer("");
     setTarget("");
     open("");
     query("");
@@ -344,29 +354,28 @@ function App() {
   }, [modal, project, id, info?.warn, warning, busy, data.projects]);
   useEffect(() => {
     setDraft(task?.draft ?? "");
-    setPage(0);
+    setPages([]);
+    older(false);
     setMessages([]);
     setPatch(null);
   }, [id]);
+  // Keep one page of bodies mounted. Numeric cursors let readers return to
+  // newer pages without retaining the entire transcript in the webview.
+  const before = pages.at(-1);
+  const latest = task?.last_message_id;
+  const historyVersion = before && latest != null ? before : latest;
   useEffect(() => {
-    if (!id) return;
-    if (task.last_message_id === null) {
+    if (!id || historyVersion === null) {
       setMessages([]);
-      setPage(0);
+      older(false);
       return;
     }
     let ignore = false;
-    invoke<Message[]>("history", { id })
+    invoke<Message[]>("history", { id, before })
       .then((rows) => {
         if (ignore) return;
-        const chronological = rows.reverse();
-        setMessages((old) => [
-          ...old.filter(
-            (m) => rows.length === 60 && m.id < chronological[0].id,
-          ),
-          ...chronological,
-        ]);
-        setPage(rows.length === 60 ? chronological[0].id : 0);
+        older(rows.length > 60);
+        setMessages(rows.slice(0, 60).reverse());
       })
       .catch((e) => {
         if (!ignore) fail(String(e));
@@ -374,10 +383,36 @@ function App() {
     return () => {
       ignore = true;
     };
-  }, [id, task?.last_message_id]);
+  }, [id, before, historyVersion]);
   useEffect(() => {
-    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight;
-  }, [messages.at(-1)?.id, id, req && req.key]);
+    if (feed.current)
+      feed.current.scrollTop = before ? 0 : feed.current.scrollHeight;
+  }, [messages.at(-1)?.id, id, req && req.key, patch]);
+  const paging = (hasOlder || before) && (
+    <div className="line paging">
+      {hasOlder && messages.length > 0 && (
+        <button
+          className="btn"
+          onClick={() => setPages((old) => [...old, messages[0].id])}
+        >
+          Older messages
+        </button>
+      )}
+      {before && (
+        <button
+          className="btn"
+          onClick={() => setPages((old) => old.slice(0, -1))}
+        >
+          Newer messages
+        </button>
+      )}
+      {pages.length > 1 && (
+        <button className="btn" onClick={() => setPages([])}>
+          Latest
+        </button>
+      )}
+    </div>
+  );
   const pick = () => open("Add project");
   const startProject = async (path: string) => {
     await refresh();
@@ -403,6 +438,7 @@ function App() {
     perform(async () => {
       await invoke("run_task", { id, prompt: pending, action: actionId() });
       setDraft("");
+      setPages([]);
       setPatch(null);
       close();
     });
@@ -412,6 +448,37 @@ function App() {
       open("Run with " + provider + "?");
     }
   };
+  function editDraft(text: string) {
+    setDraft(text);
+    invoke("draft", { id, text }).catch((e) => fail(String(e)));
+  }
+  useEffect(() => {
+    const el = editor.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = el.scrollHeight + "px";
+    }
+  }, [draft, id, patch]);
+  function referenceFile() {
+    const el = editor.current;
+    perform(async () => {
+      const path = await invoke<string | null>("reference_file", { id });
+      if (!path || !el || editor.current !== el) return;
+      const ref = "@" + (/\s/.test(path) ? JSON.stringify(path) : path) + " ";
+      if (el.value.length + ref.length > 16000)
+        throw new Error("Message is too long.");
+      el.setRangeText(ref, el.selectionStart, el.selectionEnd, "end");
+      editDraft(el.value);
+      el.focus();
+    });
+  }
+  const modelSummary = task?.model && (
+    <p>
+      {modelLabel(task)}
+      {task.effort ? " · " + task.effort : ""}
+      {task.fast ? " · Fast may use more credits" : ""}
+    </p>
+  );
   const errorBox = error && (
     <div className="error alert" role="alert">
       <span>{error}</span>
@@ -670,7 +737,13 @@ function App() {
                   <>
                     <button
                       className="btn push"
-                      disabled={!canSend || busy}
+                      disabled={
+                        busy ||
+                        active(task) ||
+                        locked ||
+                        info.atCap ||
+                        data.meters?.[id]?.at_cap
+                      }
                       onClick={() => open("Ask reviewer?")}
                     >
                       <IconShieldCheck />
@@ -692,23 +765,7 @@ function App() {
           <>
             <div className="scroll feed" ref={feed}>
               <div className="measure">
-                {page > 0 && (
-                  <button
-                    className="btn"
-                    onClick={() =>
-                      perform(async () => {
-                        const rows = await invoke<Message[]>("history", {
-                          id,
-                          before: messages[0].id,
-                        });
-                        setMessages([...rows.reverse(), ...messages]);
-                        setPage(rows.length === 60 ? rows[0].id : 0);
-                      })
-                    }
-                  >
-                    Older messages
-                  </button>
-                )}
+                {paging}
                 {messages.length === 0 && task.status === "Ready" && (
                   <div className="ready">
                     {task.local ? (
@@ -739,6 +796,11 @@ function App() {
                   </div>
                 )}
                 <Conversation messages={messages} />
+                {before && (
+                  <button className="btn" onClick={() => setPages([])}>
+                    Back to latest
+                  </button>
+                )}
                 {locked && (
                   <div className="request">
                     <p>
@@ -849,6 +911,11 @@ function App() {
                     Task limit reached. New turns are paused.
                   </p>
                 )}
+                {data.meters?.[id]?.at_cap && (
+                  <button className="amber" onClick={() => open("Task usage")}>
+                    Spending limit reached · View usage
+                  </button>
+                )}
                 <div className="box">
                   <textarea
                     className="form-control"
@@ -856,14 +923,9 @@ function App() {
                     aria-label={"Message " + provider}
                     value={draft}
                     maxLength={16000}
-                    placeholder={"Message " + provider + "…"}
-                    onChange={(e) => {
-                      const text = e.target.value;
-                      setDraft(text);
-                      invoke("draft", { id, text }).catch((e) =>
-                        fail(String(e)),
-                      );
-                    }}
+                    rows={2}
+                    placeholder="Ask anything, or reference a file…"
+                    onChange={(e) => editDraft(e.target.value)}
                     onKeyDown={(e) => {
                       if (
                         e.key === "Enter" &&
@@ -876,30 +938,47 @@ function App() {
                     }}
                   />
                   <div className="tools">
-                    <button onClick={() => open("Provider and privacy")}>
-                      {isClaude ? <IconBrandClaude /> : <IconBrandOpenai />}
-                      {provider}
-                    </button>
                     <button
-                      className="muted"
-                      disabled={active(task) || locked}
-                      onClick={() => open("Task permissions")}
+                      className="toolIcon"
+                      title="Reference a task file"
+                      aria-label="Reference a task file"
+                      disabled={busy || locked}
+                      onClick={referenceFile}
                     >
-                      <IconShieldCheck />
-                      {modeName(task.mode)}
+                      <IconPaperclip />
+                    </button>
+                    <span className="grow" />
+                    <ModelPicker
+                      key={id}
+                      task={task}
+                      disabled={busy || locked || active(task)}
+                      refresh={refresh}
+                      permissions={() => open("Task permissions")}
+                    />
+                    <button
+                      className="toolIcon"
+                      title="Start macOS Dictation"
+                      aria-label="Start macOS Dictation"
+                      onClick={() => {
+                        editor.current?.focus();
+                        invoke("dictate").catch((e) => fail(String(e)));
+                      }}
+                    >
+                      <IconMicrophone />
                     </button>
                     {active(task) ? (
                       <button
-                        className="btn push stop"
+                        className="roundAction stop"
+                        aria-label="Stop"
+                        title="Stop"
                         key="stop"
                         onClick={() => perform(() => invoke("stop", { id }))}
                       >
-                        <IconSquare />
-                        Stop
+                        <IconSquare fill="currentColor" />
                       </button>
                     ) : (
                       <button
-                        className="primary push send"
+                        className="primary roundAction send"
                         key="send"
                         aria-label="Review before sending"
                         disabled={!canSend || busy || !draft.trim()}
@@ -927,6 +1006,15 @@ function App() {
                     </>
                   )}
                   <span className="push" />
+                  <button
+                    className="footMode"
+                    title="Task permissions"
+                    disabled={busy || active(task) || locked}
+                    onClick={() => open("Task permissions")}
+                  >
+                    <IconShieldCheck />
+                    {modeName(task.mode)}
+                  </button>
                   {focusMode ? (
                     <button
                       className="line small"
@@ -954,6 +1042,14 @@ function App() {
           </>
         )}
       </div>
+      {task && !info?.warn && !warning && !modal && (
+        <ContextWarning
+          id={id}
+          meter={data.meters?.[id]}
+          perform={perform}
+          open={open}
+        />
+      )}
       {(info?.warn || warning) && (
         <div id="notice" className="alert" role="status">
           <div className="line amber">
@@ -1137,18 +1233,51 @@ function App() {
                     id,
                     action: actionId(),
                     prompt: goal,
-                    reviewKey: patch.key,
+                    reviewer: { provider: receiver, key: patch.key },
                   });
+                  setPages([]);
                   setPatch(null);
                   close();
                 });
               }}
             >
+              <label>
+                Reviewer
+                <select
+                  value={receiver}
+                  onChange={(e) => setReviewer(e.target.value)}
+                >
+                  <option value={task.provider}>
+                    {provider} · Fresh session
+                  </option>
+                  {policy?.cross_review && (
+                    <option value={isClaude ? "codex" : "claude"}>
+                      {isClaude ? "Codex" : "Claude"} · Different provider
+                    </option>
+                  )}
+                </select>
+              </label>
+              {!policy?.cross_review && (
+                <button
+                  className="accent"
+                  type="button"
+                  onClick={projectSettings}
+                >
+                  Manage cross-provider review
+                </button>
+              )}
               <p>
                 Send the displayed patch, including new files, and this goal to
-                a fresh read-only {provider} session? The review counts toward
-                your task budget and may incur charges.
+                a fresh read-only {providerName(receiver)} session? This uses
+                your task budget and may incur{" "}
+                {receiver !== task.provider ? "separate " : ""}charges.
               </p>
+              {receiver === task.provider && modelSummary}
+              {!receiverReady && (
+                <p className="amber">
+                  {receiver === "claude" ? data.claude_error : data.error}
+                </p>
+              )}
               <label>
                 Review goal
                 <input
@@ -1158,12 +1287,22 @@ function App() {
                   defaultValue={task.title}
                 />
               </label>
-              {needsTrust ? (
+              {receiverNeedsTrust ? (
                 <button type="button" className="btn" onClick={projectSettings}>
                   Review Claude access
                 </button>
               ) : (
-                <button className="btn primary" disabled={busy || !canSend}>
+                <button
+                  className="btn primary"
+                  disabled={
+                    busy ||
+                    !receiverReady ||
+                    info.atCap ||
+                    locked ||
+                    active(task) ||
+                    data.meters?.[id]?.at_cap
+                  }
+                >
                   Send patch for review
                 </button>
               )}
@@ -1335,7 +1474,13 @@ function App() {
                 {task.budget ? " of " + fmt(task.budget) : " · No task limit"}.
                 Account quotas and context windows are separate.
               </p>
-              <p>Estimated cost · Unknown</p>
+              <Metering
+                key={id}
+                task={task}
+                meter={data.meters?.[id]}
+                busy={busy}
+                perform={perform}
+              />
               <b>Account usage</b>
               {quotas.length ? (
                 quotas.map((q) => (
@@ -1390,6 +1535,7 @@ function App() {
                 Send this prompt and relevant project context to {provider} for{" "}
                 {folder(task.repo)}? Your signed-in account may incur charges.
               </p>
+              {modelSummary}
               <pre className="command">{pending}</pre>
               <p>
                 {task.mode === "read-only"
@@ -1409,7 +1555,7 @@ function App() {
                   <pre className="command">{setup}</pre>
                 </>
               )}
-              {needsTrust ? (
+              {receiverNeedsTrust ? (
                 <button className="btn" onClick={projectSettings}>
                   Review Claude access
                 </button>
@@ -1438,6 +1584,7 @@ function App() {
                     setPatch(null);
                     setDraft("");
                     setMessages([]);
+                    setPages([]);
                     close();
                   })
                 }
@@ -1448,6 +1595,7 @@ function App() {
           )}
           {modal === "Provider and privacy" && (
             <>
+              <Privacy />
               <p>
                 {data.error ||
                   "Codex " +

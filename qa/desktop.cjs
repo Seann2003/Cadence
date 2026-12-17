@@ -33,7 +33,58 @@ const { chromium } = require("playwright"),
         invoke: async (cmd, body) => {
           const t = state.tasks[0];
           switch (cmd) {
+            case "connections":
+              return {
+                inspected: 1,
+                skipped: 0,
+                peers: [["codex", "192.0.2.1:443"]],
+              };
+            case "list_models":
+              return body.provider === "claude"
+                ? [
+                    {
+                      id: "sonnet",
+                      label: "Sonnet",
+                      efforts: ["low", "medium", "high"],
+                      default_effort: null,
+                      fast: false,
+                      preferred: true,
+                    },
+                  ]
+                : [
+                    "6.3-Astra",
+                    "6.2-Astra",
+                    "6.2-Sol",
+                    "6.1 Terra",
+                    "6.1-Sol",
+                    "6-Astra",
+                    "6-Sol",
+                    "6-Luna",
+                    "5.6-Luna",
+                  ].map((name, i) => ({
+                    id: "gpt-" + name.toLowerCase().replace(" ", "-"),
+                    label: "GPT-" + name,
+                    preferred: i === 0,
+                    fast: true,
+                    default_effort: "medium",
+                    efforts: [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max",
+                      "ultra",
+                      "persistent",
+                    ],
+                  }));
+            case "choose_model":
+              window.choice = body.choice;
+              Object.assign(t, body.choice);
+              return;
+            case "reference_file":
+              return "src/retry.ts";
             case "snapshot":
+              if (window.long) state.tasks[0].last_message_id = 161;
               return structuredClone(state);
             case "add_project": {
               let path = "/tmp/" + (body.name || "Atlas");
@@ -96,6 +147,15 @@ const { chromium } = require("playwright"),
               });
               return body.id;
             case "history":
+              if (window.long)
+                return Array.from(
+                  { length: Math.min(61, (body.before ?? 162) - 1) },
+                  (_, i) => ({
+                    role: "user",
+                    id: (body.before ?? 162) - 1 - i,
+                    body: "Long message " + ((body.before ?? 162) - 1 - i),
+                  }),
+                );
               window.historyReads = (window.historyReads ?? 0) + 1;
               if (t.status === "Finished")
                 return [
@@ -132,7 +192,7 @@ const { chromium } = require("playwright"),
                   ]
                 : [];
             case "run_task":
-              if (body.reviewKey) {
+              if (body.reviewer) {
                 window.review = body;
                 return;
               }
@@ -250,6 +310,35 @@ const { chromium } = require("playwright"),
     await click("Create task");
     await p.waitForSelector("textarea");
     await shot("task");
+    await click("Reference a task file");
+    await p.waitForFunction(() =>
+      document.querySelector("textarea").value.includes("@src/retry.ts"),
+    );
+    const chooseModel = p.getByRole("button", { name: /Choose model/ });
+    await chooseModel.click();
+    await p.getByLabel("Search models").fill("6.3");
+    await click("GPT-6.3-Astra");
+    await p.waitForFunction(() => window.choice?.model === "gpt-6.3-astra");
+    await p.getByLabel("Search models").fill("");
+    // Crossing another row on the way to the speed controls keeps the choice.
+    await p.getByRole("button", { name: "GPT-6.2-Sol", exact: true }).hover();
+    await click("Fast");
+    await p.waitForFunction(() => window.choice?.fast);
+    assert.equal(await p.evaluate(() => window.choice.model), "gpt-6.3-astra");
+    await click("High");
+    await p.waitForFunction(() => window.choice?.effort === "high");
+    await chooseModel.click();
+    await p.getByText("Persistent", { exact: true }).waitFor();
+    await shot("models");
+    await click("Claude models");
+    await p.getByRole("button", { name: "Sonnet", exact: true }).waitFor();
+    assert.ok(
+      await p.getByRole("button", { name: "Fast", exact: true }).isDisabled(),
+    );
+    await click("Codex models");
+    await p.keyboard.press("Escape");
+    await p.locator(".modelPanel").waitFor({ state: "hidden" });
+    await shot("composer");
     await p.fill("textarea", "Please check local indexes.");
     await p.keyboard.press("Enter");
     await click("Send to Codex");
@@ -279,7 +368,9 @@ const { chromium } = require("playwright"),
     await shot("review");
     await click("Ask reviewer");
     await click("Send patch for review");
-    await p.waitForFunction(() => window.review?.reviewKey === "f".repeat(64));
+    await p.waitForFunction(
+      () => window.review?.reviewer.key === "f".repeat(64),
+    );
     await click("Review changes");
     await click("Apply locally");
     await click("Apply to main");
@@ -372,6 +463,8 @@ const { chromium } = require("playwright"),
     await p.waitForSelector("textarea");
     await click("Project settings");
     await p.getByLabel("Trust Claude Code").check();
+    await p.getByLabel("Allow cross-provider review").check();
+    await p.getByLabel("Parallel agents in this project").selectOption("2");
     await p.getByLabel("Default permissions").selectOption("read-only");
     const command = p.getByLabel("Worktree setup");
     await command.fill("npm ci");
@@ -388,6 +481,17 @@ const { chromium } = require("playwright"),
         window.savedPolicy?.settings.claude_trusted &&
         window.savedPolicy.approveSetup,
     );
+    assert.equal(
+      await p.evaluate(() => window.savedPolicy.settings.concurrency),
+      2,
+    );
+    await click("Review changes");
+    await click("Ask reviewer");
+    await p.getByRole("combobox", { name: "Reviewer" }).selectOption("claude");
+    await click("Send patch for review");
+    await p.waitForFunction(
+      () => window.review?.reviewer.provider === "claude",
+    );
     await p.keyboard.press("Meta+n");
     await p.locator("input[name=title]").fill("Claude test");
     await p.locator("select[name=provider]").selectOption("claude");
@@ -396,6 +500,19 @@ const { chromium } = require("playwright"),
       /Read-only/,
     );
     await click("Create task");
+    await chooseModel.click();
+    await p.getByRole("button", { name: "Sonnet", exact: true }).waitFor();
+    assert.ok(
+      await p
+        .locator(".modelPanel")
+        .evaluate(
+          (el) =>
+            el.getBoundingClientRect().top >= 0 &&
+            el.scrollWidth <= el.clientWidth,
+        ),
+    );
+    await shot("picker-small");
+    await p.keyboard.press("Escape");
     await click("Read-only");
     await p.locator("select[name=mode]").selectOption("supervised");
     await click("Save permissions");
@@ -421,6 +538,22 @@ const { chromium } = require("playwright"),
     await p.getByLabel("Message Codex").fill("Summarize notes");
     await p.keyboard.press("Enter");
     await p.getByText(/Edits go directly into the original folder/).waitFor();
+    await p.keyboard.press("Escape");
+    await p.evaluate(() => {
+      window.long = true;
+    });
+    await click("Refresh Codex usage");
+    await p.keyboard.press("Escape");
+    await p.getByText("Long message 161", { exact: true }).waitFor();
+    await click("Older messages");
+    await p.getByText("Long message 101", { exact: true }).waitFor();
+    assert.equal(await p.locator(".prompt").count(), 60);
+    await click("Older messages");
+    await p.getByText("Long message 1", { exact: true }).waitFor();
+    assert.equal(await p.locator(".prompt").count(), 41);
+    await click("Latest");
+    await p.getByText("Long message 161", { exact: true }).waitFor();
+    assert.equal(await p.locator(".prompt").count(), 60);
     assert.deepEqual(errors, []);
     console.log("Frontend smoke test passed");
   } finally {

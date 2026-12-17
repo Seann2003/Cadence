@@ -17,6 +17,8 @@ pub struct Policy {
     pub mode: String,
     pub setup: String,
     pub claude_trusted: bool,
+    pub cross_review: bool,
+    pub concurrency: Option<usize>,
 }
 
 pub fn validate_mode(mode: &str) -> Result<()> {
@@ -46,7 +48,7 @@ fn identity(repo: &str) -> Result<String> {
 
 pub fn stored(db: &Db, repo: &str) -> Result<Option<Policy>> {
     db.0.query_row(
-        "SELECT identity,mode,setup,claude_trusted FROM project_settings WHERE repo=?",
+        "SELECT identity,mode,setup,claude_trusted,cross_review,concurrency FROM project_settings WHERE repo=?",
         [repo],
         |r| {
             Ok(Policy {
@@ -54,6 +56,8 @@ pub fn stored(db: &Db, repo: &str) -> Result<Option<Policy>> {
                 mode: r.get(1)?,
                 setup: r.get(2)?,
                 claude_trusted: r.get(3)?,
+                cross_review: r.get(4)?,
+                concurrency: r.get(5)?,
             })
         },
     )
@@ -72,6 +76,8 @@ pub fn current(db: &Db, repo: &str) -> Result<Policy> {
             mode: "supervised".into(),
             setup: String::new(),
             claude_trusted: false,
+            cross_review: false,
+            concurrency: None,
         }))
 }
 
@@ -90,11 +96,32 @@ pub fn save(db: &Db, repo: &str, p: &Policy, approve_setup: bool) -> Result<()> 
     if !p.setup.is_empty() && p.setup != old.setup && !approve_setup {
         return Err("Approve this exact setup command before saving.".into());
     }
+    if p.concurrency.is_some_and(|n| !(1..=10).contains(&n)) {
+        return Err("Choose a project limit between 1 and 10.".into());
+    }
+    if old.identity.starts_with("folder/") && (p.cross_review || p.concurrency.is_some()) {
+        return Err("Local folders run one task at a time without patch review.".into());
+    }
+    if old.concurrency != p.concurrency
+        && db
+            .0
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE repo=? AND status IN
+          ('Queued','Starting','Running','Approval','Stopping','Detached','Check workspace'))",
+                [repo],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(err)?
+    {
+        return Err(
+            "Wait for this project's tasks to finish before changing its concurrency limit.".into(),
+        );
+    }
     if old.mode!=p.mode && db.0.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE repo=? AND status IN ('Starting','Running','Approval','Stopping'))",[repo],|r|r.get::<_,bool>(0)).map_err(err)? {
         return Err("Wait for active tasks to finish before changing the default.".into())
     }
-    db.0.execute("INSERT OR REPLACE INTO project_settings(repo,identity,mode,setup,claude_trusted) VALUES(?,?,?,?,?)",
-        params![repo,p.identity,p.mode,p.setup,p.claude_trusted]).map_err(err)?;
+    db.0.execute("INSERT OR REPLACE INTO project_settings(repo,identity,mode,setup,claude_trusted,cross_review,concurrency) VALUES(?,?,?,?,?,?,?)",
+        params![repo,p.identity,p.mode,p.setup,p.claude_trusted,p.cross_review,p.concurrency]).map_err(err)?;
     Ok(())
 }
 
@@ -246,6 +273,41 @@ mod tests {
         let fresh = current(&db, repo).unwrap();
         assert!(!fresh.claude_trusted && fresh.setup.is_empty());
         assert!(save(&db, repo, before.as_ref().unwrap(), true).is_err());
+    }
+    #[test]
+    fn project_limits_and_review_consent_are_local_and_revocable() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("repo");
+        repo_at(&root);
+        let repo = root.to_str().unwrap();
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        db.0.execute("INSERT INTO projects VALUES(?)", [repo])
+            .unwrap();
+        db.prepare("a", repo, "abc", "example", 0).unwrap();
+        let mut p = current(&db, repo).unwrap();
+        assert_eq!(p.concurrency, None);
+        assert!(!p.cross_review);
+        for invalid in [0, 11] {
+            p.concurrency = Some(invalid);
+            assert!(save(&db, repo, &p, false).is_err());
+        }
+        p.concurrency = Some(2);
+        p.cross_review = true;
+        save(&db, repo, &p, false).unwrap();
+        assert_eq!(current(&db, repo).unwrap(), p);
+        for busy in ["Queued", "Running", "Approval", "Detached"] {
+            db.status("a", busy).unwrap();
+            p.concurrency = None;
+            assert!(save(&db, repo, &p, false).is_err());
+        }
+        p.concurrency = Some(2);
+        p.cross_review = false;
+        save(&db, repo, &p, false).unwrap();
+        assert!(!stored(&db, repo).unwrap().unwrap().cross_review);
+        db.status("a", "Finished").unwrap();
+        p.concurrency = None;
+        save(&db, repo, &p, false).unwrap();
+        assert_eq!(current(&db, repo).unwrap(), p);
     }
     #[tokio::test]
     async fn setup_failure_keeps_files_retry_and_stop_do_not_launch_a_provider() {

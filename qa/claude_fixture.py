@@ -22,7 +22,7 @@ assert os.environ["OTEL_SDK_DISABLED"] == "true"
 for key in ["LOGS", "TRACES", "METRICS"]:
     assert os.environ[f"OTEL_{key}_EXPORTER"] == "none"
 assert json.loads(option("--settings"))["permissions"]["ask"] == ["Edit", "Write"]
-sid = sys.argv[-1]
+sid = option("--resume" if "--resume" in sys.argv else "--session-id")
 readonly = option("--permission-mode") == "dontAsk"
 permission = "dontAsk" if readonly else "default"
 tools = list(filter(None, option("--tools").split(",")))
@@ -44,6 +44,7 @@ goal = prompt["message"]["content"]
 if goal == "review":
     assert tools == [] and "--no-session-persistence" in sys.argv and "--session-id" in sys.argv
 elif goal == "resume":
+    assert option("--model")=="sonnet" and option("--effort")=="high"
     assert tools == ["Glob", "Grep", "Read"] and "--resume" in sys.argv
 elif goal == "malformed":
     print("{", flush=True)

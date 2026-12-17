@@ -8,6 +8,7 @@ import {
   IconGauge,
   IconRefresh,
 } from "@tabler/icons-react";
+import { contextPercent, spendLabel } from "./Metering";
 import { invoke } from "@tauri-apps/api/core";
 import {
   active,
@@ -90,6 +91,9 @@ export function Usage({
     (q) => q.reset * 1000 > (visible ? now : Date.now()),
   );
   const provider = task?.provider ?? "codex";
+  const enabled = provider === "claude" ? data.claude : data.provider;
+  const meter = task && data.meters?.[task.id];
+  const context = contextPercent(meter);
   const current = quotas.filter((q) => (q.provider ?? "codex") === provider);
   const highest = current.length
     ? Math.max(...current.map((q) => q.used))
@@ -106,7 +110,7 @@ export function Usage({
     fail("");
     setLoading(true);
     try {
-      await invoke("refresh_limits");
+      await invoke("refresh_limits", { provider });
       await refresh();
       tick(Date.now());
     } catch (e) {
@@ -176,11 +180,11 @@ export function Usage({
       </button>
       <button
         className="ic"
-        title="Refresh usage from Codex"
-        aria-label="Refresh Codex usage"
+        title={"Refresh usage from " + providerName(provider)}
+        aria-label={"Refresh " + providerName(provider) + " usage"}
         onClick={update}
         onFocus={peek}
-        disabled={loading || !data.provider}
+        disabled={loading || !enabled}
       >
         <IconRefresh className={loading ? "spin" : ""} />
       </button>
@@ -232,21 +236,20 @@ export function Usage({
                 );
               })}
             {loading ? (
-              <p role="status">Checking Codex usage…</p>
+              <p role="status">Checking {providerName(provider)} usage…</p>
             ) : error ? (
               <p role="alert" className="amber">
                 {error}
               </p>
-            ) : !quotas.length ? (
+            ) : !current.length ? (
               <p>
-                {data.provider
-                  ? "Use refresh to request account limits from Codex."
-                  : "Codex usage unavailable."}
+                {enabled
+                  ? "Use refresh to request account limits from " +
+                    providerName(provider) +
+                    "."
+                  : providerName(provider) + " usage unavailable."}
               </p>
             ) : null}
-            {provider === "claude" && !current.length && (
-              <p>Claude usage appears when reported during a turn.</p>
-            )}
             {data.resets != null && (
               <p>
                 Codex · {data.resets} {data.resets === 1 ? "reset" : "resets"}{" "}
@@ -275,6 +278,24 @@ export function Usage({
                     ? task.budget.toLocaleString() + " limit"
                     : "No limit"}
                 </span>
+                <span className="line">
+                  Conversation context
+                  <b
+                    className={
+                      "push" +
+                      (context != null && context >= 90 ? " amber" : "")
+                    }
+                  >
+                    {context == null ? "Unknown" : display(context)}
+                  </b>
+                </span>
+                {context != null && <MeterBar left={left} percent={context} />}
+                <span className="small">
+                  Estimated cost · {spendLabel(meter)}
+                </span>
+                {meter?.at_cap && (
+                  <span className="amber">Paused at spending limit</span>
+                )}
               </button>
             )}
             <button

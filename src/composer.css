@@ -1,0 +1,287 @@
+.composer .box {
+  padding: 13px 9px 9px;
+  background: #171717;
+  border: 1px solid #ffffff16;
+  border-radius: 17px;
+  box-shadow: 0 2px 5px #0002;
+  transition: border-color 0.12s;
+}
+.composer .box:focus-within {
+  border-color: #ffffff32;
+}
+.composer .box textarea.form-control {
+  font: 16px/1.5 var(--ui);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  min-height: 54px;
+  max-height: min(28vh, 260px);
+  padding: 4px 8px;
+  overflow-y: auto;
+}
+.tools {
+  position: relative;
+  gap: 7px;
+  color: var(--sub);
+}
+.tools .toolIcon,
+.tools .roundAction {
+  width: 33px;
+  height: 33px;
+  flex: none;
+}
+.tools .toolIcon svg {
+  width: 19px;
+  height: 19px;
+}
+.tools .roundAction {
+  border-radius: 50%;
+  box-shadow: 0 1px 2px #0006;
+}
+.tools .roundAction svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 2.2;
+}
+#app .tools .stop {
+  background: #e53949;
+  color: white;
+}
+#app .tools .stop:hover {
+  background: #f44854;
+}
+.tools .stop svg {
+  width: 12px;
+  height: 12px;
+}
+.tools .modelTrigger {
+  height: 33px;
+  gap: 6px;
+  color: var(--ink);
+  padding: 0 7px;
+  font-size: 15px;
+}
+.tools .modelTrigger .effort {
+  color: var(--sub);
+  white-space: nowrap;
+}
+.tools .modelTrigger svg {
+  color: var(--sub);
+  width: 18px;
+  height: 18px;
+}
+.tools .modelTrigger .modelArrow {
+  width: 13px;
+  height: 13px;
+}
+.paging {
+  margin: 8px 0 14px;
+  flex-wrap: wrap;
+}
+.footMode {
+  padding: 3px 7px;
+  gap: 4px;
+}
+.modelPanel {
+  position: absolute;
+  z-index: 12;
+  bottom: calc(100% + 8px);
+  right: 0;
+  width: min(570px, 100%);
+  background: #191919;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow:
+    0 14px 46px #0008,
+    0 2px 7px #0004;
+  overflow: hidden;
+  font-size: 14px;
+}
+.pickerGrid {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1.62fr) minmax(0, 1fr);
+  height: clamp(216px, calc(100vh - 270px), 344px);
+}
+.pickerRail,
+.modelList,
+.reasonList {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.pickerRail,
+.modelList {
+  border-right: 1px solid var(--line);
+}
+.pickerRail {
+  padding: 6px;
+  align-items: center;
+  gap: 4px;
+  background: #141414;
+}
+.pickerRail button {
+  width: 34px;
+  height: 34px;
+  color: var(--sub);
+}
+.pickerRail button svg {
+  width: 21px;
+  height: 21px;
+}
+.pickerRail .claude {
+  color: #de8565;
+}
+.pickerRail [aria-pressed="true"] {
+  background: #ffffff16;
+  color: var(--ink);
+}
+.pickerRail .reloadCatalog {
+  margin-top: auto;
+}
+.pickerRail .reloadCatalog svg {
+  width: 16px;
+  height: 16px;
+}
+.pickerHeading {
+  flex: none;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  border-bottom: 1px solid var(--line);
+  padding: 0 11px;
+}
+.pickerHeading input {
+  outline: none;
+  width: 100%;
+  padding: 0;
+  color: var(--ink);
+}
+.pickerHeading:focus-within {
+  color: var(--ink);
+  background: #ffffff04;
+}
+.pickerHeading span {
+  margin-left: auto;
+  font-size: 12px;
+}
+.modelScroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  flex: 1;
+}
+.modelScroll p,
+.pickerError {
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 7px;
+  color: var(--sub);
+}
+.pickerError {
+  color: var(--red);
+  overflow-wrap: anywhere;
+  max-height: 55px;
+  overflow: auto;
+}
+.modelRow {
+  display: flex;
+  position: relative;
+  align-items: center;
+  border-radius: 6px;
+}
+.modelRow [aria-pressed="true"],
+.reasonList button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.modelRow[data-cursor="true"],
+.reasonList button[aria-pressed="true"] {
+  background: #ffffff0c;
+}
+.modelRow button:first-child,
+.reasonList button {
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  justify-content: flex-start;
+  font-size: 14px;
+  gap: 7px;
+  white-space: nowrap;
+}
+.modelRow button:first-child > svg:first-child {
+  color: var(--sub);
+  width: 17px;
+  height: 17px;
+}
+.modelRow kbd {
+  margin-left: auto;
+  padding: 2px 4px;
+  background: #ffffff08;
+  border: 0;
+  border-radius: 4px;
+}
+.modelRow .favorite {
+  position: absolute;
+  right: 5px;
+  width: 25px;
+  height: 26px;
+  opacity: 0;
+}
+.modelRow:is(:hover, :focus-within) kbd {
+  visibility: hidden;
+}
+.modelRow:is(:hover, :focus-within) .favorite {
+  opacity: 1;
+}
+.modelRow .favorite svg {
+  width: 14px;
+  height: 14px;
+}
+.reasonList button small,
+.reasonList button svg {
+  margin-left: auto;
+}
+.reasonList button small + svg {
+  margin-left: 0;
+}
+.reasonList button small {
+  font-size: 11px;
+}
+.pickerBottom {
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+}
+.pickerBottom button {
+  padding: 6px 9px;
+  font-size: 13px;
+  gap: 4px;
+}
+.speed {
+  display: flex;
+  background: #ffffff08;
+  color: var(--sub);
+  border-radius: 7px;
+}
+.speed [aria-pressed="true"] {
+  background: #ffffff12;
+  color: var(--ink);
+}
+@media (max-width: 850px) {
+  .modelRow button:first-child,
+  .reasonList button {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .reasonList button small {
+    display: none;
+  }
+  .pickerGrid {
+    grid-template-columns: 42px minmax(0, 1.5fr) minmax(0, 1fr);
+  }
+}

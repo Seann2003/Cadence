@@ -3,7 +3,7 @@
 use crate::{
     err,
     provider::{frame, write, Approval, Input, Session},
-    store::redact,
+    store::{redact, Db},
     Result,
 };
 use rusqlite::params;
@@ -15,6 +15,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
     process::Stdio,
+    sync::Mutex,
     time::Duration,
 };
 use tokio::{
@@ -91,7 +92,7 @@ impl Mode {
         }
     }
 
-    fn command(self, binary: &Path, path: &Path, id: &str, resume: bool) -> Command {
+    fn command(self, binary: &Path, path: &Path, id: &str, resume: bool, fast: bool) -> Command {
         // Do not inherit custom endpoints, API keys, exporters or policy overrides.
         // --restricted also ignores user/project/local settings. Managed policy still applies.
         let mut cmd = Command::new(binary);
@@ -127,7 +128,7 @@ impl Mode {
                 "--no-chrome",
                 "--strict-mcp-config",
                 "--settings",
-                r#"{"permissions":{"ask":["Edit","Write"]},"disableAllHooks":true}"#,
+                &json!({"permissions":{"ask":["Edit","Write"]},"disableAllHooks":true,"fastMode":fast}).to_string(),
                 "--tools",
                 &self.tools().join(","),
             ]);
@@ -162,9 +163,10 @@ impl Mode {
     async fn initialize(
         self,
         pid: u32,
+        fast: bool,
         pipe: &mut ChildStdin,
         reader: &mut BufReader<ChildStdout>,
-    ) -> Result<String> {
+    ) -> Result<(String, Value)> {
         write(pipe,json!({"type":"control_request","request_id":"hello","request":{"subtype":"initialize"}})).await?;
         let mut bytes = vec![];
         loop {
@@ -190,7 +192,10 @@ impl Mode {
                     "Claude Code could not confirm privacy and permissions. No prompt sent.".into(),
                 );
             }
-            return Ok(owner(&data["account"]));
+            if fast && data["fast_mode_state"] != "on" {
+                return Err("Claude Fast mode is unavailable. Select Standard to continue.".into());
+            }
+            return Ok((owner(&data["account"]), data["models"].clone()));
         }
     }
 
@@ -212,6 +217,113 @@ impl Mode {
     }
 }
 
+// No project, conversation, tool or model request is needed for either probe.
+async fn probe(binary: &Path, limits: Option<&Mutex<Db>>) -> Result<Value> {
+    if !verified(binary) {
+        return Err("Claude Code changed. A fresh privacy check is required.".into());
+    }
+    let dir = tempfile::tempdir().map_err(err)?;
+    let cwd = dir.path().canonicalize().map_err(err)?;
+    let mut child = Mode::Review
+        .command(binary, &cwd, &Uuid::new_v4().to_string(), false, false)
+        .spawn()
+        .map_err(err)?;
+    let pid = child.id().ok_or("Missing Claude process identity.")?;
+    let mut pipe = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let request = async {
+        let (owner, models) = Mode::Review
+            .initialize(pid, false, &mut pipe, &mut reader)
+            .await?;
+        let Some(db) = limits else { return Ok(models) };
+        db.lock().unwrap().claude_account(&owner).map_err(err)?;
+        if owner.is_empty() {
+            return Err("Sign in to Claude Code to see account usage.".into());
+        }
+        // The pinned CLI's experimental /usage API scans recent local transcripts
+        // by default. Only request the account's current plan limits.
+        write(
+            &mut pipe,
+            json!({"type":"control_request","request_id":"usage",
+            "request":{"subtype":"get_usage","skip_behaviors":true}}),
+        )
+        .await?;
+        let mut bytes = Vec::new();
+        loop {
+            bytes.clear();
+            let v = frame(&mut reader, &mut bytes).await?;
+            if v["type"] == "system" && v["subtype"] == "ui_invalidate" {
+                continue;
+            }
+            let res = &v["response"];
+            if v["type"] != "control_response"
+                || res["request_id"] != "usage"
+                || res["subtype"] != "success"
+            {
+                return Err("Unexpected Claude usage response.".into());
+            }
+            let windows = plan_windows(&res["response"]);
+            if windows.is_empty() {
+                return Err("Claude did not report current plan windows.".into());
+            }
+            let db = db.lock().unwrap();
+            let tx = db.0.unchecked_transaction().map_err(err)?;
+            for window in windows {
+                db.observe_quota(&owner, &window).map_err(err)?;
+            }
+            tx.commit().map_err(err)?;
+            return Ok(models);
+        }
+    };
+    let result = timeout(Duration::from_secs(20), request).await;
+    drop(pipe);
+    drop(reader);
+    if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
+        let _ = child.kill().await;
+    }
+    result.map_err(|_| "Claude account request timed out.")?
+}
+
+pub async fn models(binary: &Path) -> Result<Value> {
+    probe(binary, None).await
+}
+pub async fn refresh_limits(binary: &Path, db: &Mutex<Db>) -> Result<()> {
+    probe(binary, Some(db)).await.map(drop)
+}
+
+// get_usage reports percentages and ISO times. In-turn rate_limit_event
+// messages instead carry a fraction and a Unix timestamp.
+fn plan_windows(response: &Value) -> Vec<Value> {
+    if response["rate_limits_available"] != true {
+        return vec![];
+    }
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    [
+        "five_hour",
+        "seven_day",
+        "seven_day_opus",
+        "seven_day_sonnet",
+    ]
+    .iter()
+    .filter_map(|key| {
+        let window = &response["rate_limits"][*key];
+        let used = window["utilization"]
+            .as_f64()
+            .filter(|n| (0.0..=100.0).contains(n))?;
+        let reset = time::OffsetDateTime::parse(
+            window["resets_at"].as_str()?,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .ok()?
+        .unix_timestamp();
+        if reset <= now {
+            return None;
+        }
+        quota_window(key, used.floor() as i64, reset)
+    })
+    .collect()
+}
+
 fn owner(account: &Value) -> String {
     let Some(email) = account["email"].as_str().filter(|s| !s.is_empty()) else {
         return String::new();
@@ -225,7 +337,15 @@ fn quota(info: &Value) -> Option<Value> {
         .as_f64()
         .filter(|p| (0.0..=1.0).contains(p))?;
     let reset = info["resetsAt"].as_i64()?;
-    let (name, kind, minutes) = match info["rateLimitType"].as_str()? {
+    quota_window(
+        info["rateLimitType"].as_str()?,
+        (used * 100.0).floor() as i64,
+        reset,
+    )
+}
+
+fn quota_window(key: &str, percent: i64, reset: i64) -> Option<Value> {
+    let (name, kind, minutes) = match key {
         "five_hour" => ("Claude", "primary", 300),
         "seven_day" => ("Claude", "secondary", 10080),
         "seven_day_opus" => ("Claude Opus", "secondary", 10080),
@@ -233,7 +353,7 @@ fn quota(info: &Value) -> Option<Value> {
         _ => return None,
     };
     Some(
-        json!({"limitId":name,kind:{"windowDurationMins":minutes,"usedPercent":(used*100.0).floor() as i64,"resetsAt":reset}}),
+        json!({"limitId":name,kind:{"windowDurationMins":minutes,"usedPercent":percent,"resetsAt":reset}}),
     )
 }
 
@@ -367,10 +487,19 @@ async fn run_verified(
     let id = previous.unwrap_or_else(|| Uuid::new_v4().to_string());
     Uuid::parse_str(&id).map_err(|_| "Invalid Claude session ID.")?;
     let path = path.canonicalize().map_err(err)?;
-    let mut child = mode
-        .command(binary, &path, &id, resume)
-        .spawn()
-        .map_err(err)?;
+    let fast = task.provider == "claude" && task.fast;
+    let mut cmd = mode.command(binary, &path, &id, resume, fast);
+    if task.provider == "claude" {
+        if let Some(model) = task.model.as_ref() {
+            if model != "default" {
+                cmd.arg("--model").arg(model);
+            }
+            if let Some(effort) = task.effort.as_ref() {
+                cmd.arg("--effort").arg(effort);
+            }
+        }
+    }
+    let mut child = cmd.spawn().map_err(err)?;
     let pid = child.id().ok_or("Missing Claude process identity.")?;
     let registered = crate::recovery::register(&session.db.lock().unwrap(), session.id, pid);
     let result = match registered {
@@ -383,6 +512,7 @@ async fn run_verified(
                 id: &id,
                 path: &path,
                 pid,
+                fast,
             }
             .protocol(pipe, reader, goal, rx)
             .await
@@ -410,6 +540,7 @@ struct Turn<'a> {
     id: &'a str,
     path: &'a Path,
     pid: u32,
+    fast: bool,
 }
 
 impl Turn<'_> {
@@ -421,9 +552,9 @@ impl Turn<'_> {
         mut rx: UnboundedReceiver<Input>,
     ) -> Result<&'static str> {
         let session = self.session;
-        let owner = tokio::select! {
+        let (owner, _models) = tokio::select! {
             _=rx.recv()=>return Ok("Stopped"),
-            res=timeout(Duration::from_secs(60),self.mode.initialize(self.pid,&mut pipe,&mut reader))=>res.map_err(|_|"Claude startup timed out.")??,
+            res=timeout(Duration::from_secs(60),self.mode.initialize(self.pid,self.fast,&mut pipe,&mut reader))=>res.map_err(|_|"Claude startup timed out.")??,
         };
         session.db(|d| d.claude_account(&owner))?;
         write(&mut pipe,json!({"type":"user","message":{"role":"user","content":goal},"parent_tool_use_id":null,"session_id":self.id})).await?;
@@ -434,19 +565,26 @@ impl Turn<'_> {
         // Claude emits one assistant event per content block. Count each model
         // message once, then replace the estimate with authoritative turn usage.
         let mut counted = HashSet::new();
+        let mut last_request: Option<(String, i64)> = None;
         let mut estimate = 0i64;
         let prior = session.db(|d| d.task(session.id))?.tokens.unwrap_or(0);
-        let update_tokens = |n: i64| -> Result<()> {
-            let total = prior.checked_add(n).ok_or("Invalid Claude usage.")?;
-            session.db(|d| {
-                d.0.execute(
-                    "UPDATE tasks SET tokens=? WHERE id=?",
-                    params![total, session.id],
-                )
-            })?;
-            (session.notify)();
-            Ok(())
-        };
+        let update_tokens =
+            |n: i64, completed: Option<(&Value, Option<(&str, i64)>)>| -> Result<()> {
+                let total = prior.checked_add(n).ok_or("Invalid Claude usage.")?;
+                session.db(|d| {
+                    let tx = d.0.unchecked_transaction()?;
+                    if let Some((result, last)) = completed {
+                        crate::meter::claude(&tx, session.id, session.review, last, result, n)?;
+                    }
+                    tx.execute(
+                        "UPDATE tasks SET tokens=? WHERE id=?",
+                        params![total, session.id],
+                    )?;
+                    tx.commit()
+                })?;
+                (session.notify)();
+                Ok(())
+            };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         loop {
             let v = tokio::select! {
@@ -537,12 +675,20 @@ impl Turn<'_> {
                         (session.notify)();
                     }
                 }
+                Some("system")
+                    if ready && !session.review && v["subtype"] == "compact_boundary" =>
+                {
+                    session.db(|db| crate::meter::clear_context(&db.0, session.id))?;
+                    last_request = None;
+                    (session.notify)();
+                }
                 Some("assistant") if ready => {
                     let msg = &v["message"];
                     if let (Some(id), Some(n)) = (msg["id"].as_str(), tokens(&msg["usage"])) {
                         if counted.insert(id.to_owned()) {
                             estimate = estimate.checked_add(n).ok_or("Invalid Claude usage.")?;
-                            update_tokens(estimate)?;
+                            last_request = msg["model"].as_str().map(|model| (model.to_owned(), n));
+                            update_tokens(estimate, None)?;
                         }
                     }
                     for block in v["message"]["content"].as_array().into_iter().flatten() {
@@ -561,7 +707,10 @@ impl Turn<'_> {
                         return Err("Unexpected Claude result.".into());
                     }
                     if let Some(n) = tokens(&v["usage"]) {
-                        update_tokens(n)?;
+                        let last = last_request.as_ref().map(|(model, last)| {
+                            (model.as_str(), if counted.len() == 1 { n } else { *last })
+                        });
+                        update_tokens(n, Some((&v, last)))?;
                     }
                     if v["subtype"] != "success" || v["is_error"] != false {
                         return Err(
@@ -592,8 +741,7 @@ impl Turn<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{provider::Live, store::Db};
-    use std::sync::Mutex;
+    use crate::provider::Live;
     use tokio::sync::mpsc;
 
     #[test]
@@ -622,6 +770,48 @@ mod tests {
         ] {
             assert!(preview(name, "hello").is_none());
         }
+    }
+
+    #[test]
+    fn plan_windows_keep_percentages_separate_from_event_fractions() {
+        let response = json!({"rate_limits_available":true,"rate_limits":{
+            "five_hour":{"utilization":1,"resets_at":"2099-01-01T00:00:00.000000+00:00"},
+            "seven_day":{"utilization":91,"resets_at":"2099-01-04T00:00:00Z"},
+            "seven_day_sonnet":{"utilization":90,"resets_at":null},
+            "seven_day_opus":{"utilization":101,"resets_at":"2099-01-04T00:00:00Z"},
+        }});
+        let windows = plan_windows(&response);
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0]["primary"]["usedPercent"], 1);
+        assert_eq!(windows[1]["secondary"]["usedPercent"], 91);
+        assert!(plan_windows(&json!({"rate_limits_available":false})).is_empty());
+        assert!(
+            plan_windows(&json!({"rate_limits_available":true,"rate_limits":{
+                "five_hour":{"utilization":90,"resets_at":"2000-01-01T00:00:00Z"}
+            }}))
+            .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "Explicit account-only test with the signed-in native Claude Code CLI"]
+    async fn live_claude_limits() {
+        let binary = discover().unwrap();
+        let db = Mutex::new(Db::open(Path::new(":memory:")).unwrap());
+        refresh_limits(&binary, &db).await.unwrap();
+        let windows = db.lock().unwrap().quotas().unwrap();
+        assert!(!windows.is_empty());
+        for w in &windows {
+            assert_eq!(w["provider"], "claude");
+            assert!((0..=100).contains(&w["used"].as_i64().unwrap()));
+            assert!(
+                w["reset"].as_i64().unwrap() > time::OffsetDateTime::now_utc().unix_timestamp()
+            );
+        }
+        println!(
+            "Confirmed {} live Claude windows with usage and future resets",
+            windows.len()
+        );
     }
 
     #[test]
@@ -741,7 +931,7 @@ mod tests {
             .unwrap()
             .0
             .execute(
-                "UPDATE tasks SET mode_override='read-only' WHERE id='a'",
+                "UPDATE tasks SET mode_override='read-only', model='sonnet',effort='high' WHERE id='a'",
                 [],
             )
             .unwrap();

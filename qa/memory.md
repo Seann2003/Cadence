@@ -12,8 +12,43 @@ sum. Startup and workload were uncontrolled. This is a collector sanity check.
 The rebuilt app opened an existing idle task. After visiting the project picker,
 15 one-second samples gave a combined median of **114.630 MiB** over the final
 five samples and a peak of 114.770 MiB. Six helpers and no active providers or
-tools were observed. The workloads and helper counts differ. There is no
-matched T3 sample or evidence of a reduction yet.
+tools were observed. The workloads and helper counts differ.
+
+## Attempted matched idle check, December 17, 2026
+
+**Inconclusive.** Fresh T3 Code profiles triggered repeated macOS Keychain
+dialogs. A waiting dialog can change the startup state and footprint. The
+sampler also rejected incomplete process readings on the third T3 launch
+and a retry. Testing stopped and all temporary app processes exited. No
+Keychain access was granted by the test. Leave those dialogs untouched and
+stop the measurement if a system prompt appears. Do not automate retries.
+
+These partial measurements are observations only. The planned three clean
+pairs and active-provider workload remain unverified. No memory reduction
+claim follows from the numbers.
+
+| Packaged app | Launch | Settled combined MiB | Sampled peak MiB |
+| --- | ---: | ---: | ---: |
+| Cadence 0.1.0 (ff8d483) | 1 | 86.113 | 86.128 |
+| T3 Code Beta 0.1.16 | 1 | 501.023 | 518.726 |
+| Cadence 0.1.0 (ff8d483) | 2 | 85.503 | 85.550 |
+| T3 Code Beta 0.1.16 | 2 | 534.008 | 680.898 |
+| Cadence 0.1.0 (ff8d483) | 3 | 92.566 | 93.972 |
+
+Both apps used separate temporary homes on the same macOS 26.6.2 arm64
+machine. The configured window size was 1160 × 780. Each had an empty
+project and task list, confirmed from its temporary database. Sampling began
+seven seconds after launch and covered 15 one-second readings. Settled
+combined memory is the median of the final five. The second T3 launch
+included transient tools in its first reading. No providers or tools were
+present in the settled samples. T3 logged creation of the window and
+backend readiness, but full UI readiness during the dialogs is unknown.
+
+The sampler filtered by the temporary app's root PID and followed its macOS
+responsibility group and descendants. Existing app processes and the sampler
+were outside these groups but contributed background load. Cadence ran with
+four helpers. T3 ran with a separate backend and four or five helpers.
+No paid turns were started.
 
 ## Release comparison
 
@@ -26,6 +61,8 @@ between launches. Use three fresh launches per app **per scenario**.
 Run the sampler in a separate Terminal launched from Finder. A sampler running
 inside the measured app would contaminate results and is rejected. Python 3.9+
 and macOS system utilities suffice. These commands only observe running apps.
+Use `--pid PID` to disambiguate existing packaged app roots. Never launch an
+additional T3 profile just to obtain a reading.
 
 ```sh
 python3 qa/memory.py cadence --scenario idle > /tmp/cadence-idle-1.json

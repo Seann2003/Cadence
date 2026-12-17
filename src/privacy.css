@@ -1,0 +1,31 @@
+.privacy {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.privacy p {
+  margin: 8px 0;
+  line-height: 1.45;
+}
+.privacy ul {
+  padding: 0;
+  margin: 8px 0;
+  list-style: none;
+  max-height: 146px;
+  overflow: auto;
+}
+.privacy li {
+  padding: 5px 8px;
+  background: var(--paper);
+  border-radius: 6px;
+  margin-bottom: 4px;
+}
+.privacy code {
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: 13px;
+}
+.privacy summary {
+  color: var(--accent);
+  cursor: pointer;
+}

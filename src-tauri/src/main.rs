@@ -1,10 +1,14 @@
 mod claude;
 mod cleanup;
 mod integration;
+mod meter;
+mod models;
 mod policy;
+mod privacy;
 mod projects;
 mod provider;
 mod recovery;
+mod scheduling;
 mod store;
 mod workspace;
 
@@ -34,6 +38,8 @@ struct Desktop {
     cli: Result<PathBuf>,
     claude: Result<PathBuf>,
     live: Mutex<HashMap<String, Live>>,
+    catalog: Mutex<HashMap<String, Vec<models::Model>>>,
+    project_slots: scheduling::ProjectSlots,
     slots: Mutex<(usize, Arc<Semaphore>)>,
     integration: Mutex<()>,
     _lock: fs::File,
@@ -65,6 +71,8 @@ impl Desktop {
             cli: provider::discover(),
             claude: claude::discover(),
             live: Mutex::new(HashMap::new()),
+            catalog: Mutex::default(),
+            project_slots: Default::default(),
             slots: Mutex::new((limit, Arc::new(Semaphore::new(limit)))),
             integration: Mutex::new(()),
             _lock: lock,
@@ -120,11 +128,14 @@ fn refresh(app: &AppHandle) {
         .count();
     let warning=state.db.lock().unwrap().0.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE warned=0 AND budget>0 AND tokens*10>=budget*9) OR EXISTS(SELECT 1 FROM allowances JOIN current_account USING(owner) WHERE dismissed=0 AND used>=90 AND reset>unixepoch())",[],|row|row.get::<_,bool>(0)).unwrap_or(false);
     if let Some(tray) = app.tray_by_id("cadence") {
-        let _ = tray.set_title(if pending > 0 || warning {
-            Some("!")
-        } else {
-            Some("")
-        });
+        let _ = tray.set_title(
+            if pending > 0 || warning || meter::pending(&state.db.lock().unwrap()).unwrap_or(false)
+            {
+                Some("!")
+            } else {
+                Some("")
+            },
+        );
     }
     let _ = app.emit("changed", ());
 }
@@ -141,6 +152,7 @@ fn reopen(app: &AppHandle) {
 #[tauri::command]
 fn snapshot(state: State<Shared>) -> Result<Value> {
     let db = state.db.lock().unwrap();
+    let meters = meter::snapshot(&db).map_err(err)?;
     let tasks = db.for_list().map_err(err)?;
     let mut stmt =
         db.0.prepare("SELECT path FROM projects ORDER BY rowid DESC")
@@ -168,7 +180,7 @@ fn snapshot(state: State<Shared>) -> Result<Value> {
     let live = state.live.lock().unwrap();
     let approvals: HashMap<_, _> = live.iter().map(|(k, v)| (k, &v.requests)).collect();
     Ok(
-        json!({"local_projects":local_projects,"policies":policies,"claude":state.claude.as_ref().map(|_|claude::VERSION).ok(),"claude_error":state.claude.as_ref().err(),"resets":resets,"quotas":quotas,"selected":selected,"concurrency":state.slots.lock().unwrap().0,"tasks":tasks,"projects":projects,"provider":state.cli.as_ref().map(|_|provider::VERSION).ok(),"error":state.cli.as_ref().err(),"approvals":approvals}),
+        json!({"meters":meters,"local_projects":local_projects,"policies":policies,"claude":state.claude.as_ref().map(|_|claude::VERSION).ok(),"claude_error":state.claude.as_ref().err(),"resets":resets,"quotas":quotas,"selected":selected,"concurrency":state.slots.lock().unwrap().0,"tasks":tasks,"projects":projects,"provider":state.cli.as_ref().map(|_|provider::VERSION).ok(),"error":state.cli.as_ref().err(),"approvals":approvals}),
     )
 }
 #[tauri::command]
@@ -289,7 +301,16 @@ async fn search_messages(state: State<'_, Shared>, text: String) -> Result<Vec<S
     state.db.lock().unwrap().search(&text).map_err(err)
 }
 #[tauri::command]
-async fn refresh_limits(state: State<'_, Shared>, app: AppHandle) -> Result<()> {
+async fn refresh_limits(
+    state: State<'_, Shared>,
+    app: AppHandle,
+    provider: Option<String>,
+) -> Result<()> {
+    if provider.as_deref() == Some("claude") {
+        let result = claude::refresh_limits(&state.claude.clone()?, &state.db).await;
+        refresh(&app);
+        return result;
+    }
     let cli = state.cli.clone()?;
     if !provider::verified(&cli) {
         return Err("Codex changed. The privacy check must be repeated.".into());
@@ -469,6 +490,46 @@ fn prepare_task(state: &Desktop, task: NewTask) -> Result<String> {
     Ok(id)
 }
 #[tauri::command]
+fn dictate() -> Result<()> {
+    let main = objc2::MainThreadMarker::new().ok_or("Dictation needs an active window.")?;
+    let app = objc2_app_kit::NSApplication::sharedApplication(main);
+    // AppKit forwards the standard action to the focused editor. No audio is read by Cadence.
+    let started = unsafe { app.sendAction_to_from(objc2::sel!(startDictation:), None, None) };
+    if !started {
+        return Err("Use the macOS Dictation shortcut while the message field is focused. Check System Settings → Keyboard → Dictation.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn reference_file(state: State<'_, Shared>, id: String) -> Result<Option<String>> {
+    let root = {
+        let _gate = state.integration.lock().unwrap();
+        let t = state.task(&id)?;
+        state.restore(&t)?;
+        state.path(&t)?
+    };
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .set_title("Reference a file in this task")
+        .set_directory(&root)
+        .pick_file()
+        .await
+    else {
+        return Ok(None);
+    };
+    let path = file.path().canonicalize().map_err(err)?;
+    let name = path
+        .strip_prefix(&root)
+        .ok()
+        .and_then(|p| p.to_str())
+        .filter(|s| {
+            !s.is_empty() && path.is_file() && !s.split('/').any(|n| n.eq_ignore_ascii_case(".git"))
+        })
+        .ok_or("Choose a file in this task folder.")?;
+    projects::check_files(name)?;
+    Ok(Some(name.to_string()))
+}
+#[tauri::command]
 async fn inspect(state: State<'_, Shared>, id: String, terminal: bool) -> Result<String> {
     let _gate = state.integration.lock().unwrap();
     let t = state.task(&id)?;
@@ -559,6 +620,7 @@ fn erase(state: State<Shared>, app: AppHandle, id: String) -> Result<()> {
     }
     let db = state.db.lock().unwrap();
     let tx = db.0.unchecked_transaction().map_err(err)?;
+    meter::clear_context(&tx, &id).map_err(err)?;
     tx.execute("DELETE FROM messages WHERE task=?", [&id])
         .map_err(err)?;
     tx.execute(
@@ -594,6 +656,35 @@ fn stop(state: State<Shared>, id: String) -> Result<()> {
         .send(Input::Stop)
         .map_err(|_| "Session ended.".into())
 }
+#[derive(serde::Deserialize)]
+struct ReviewRequest {
+    key: String,
+    provider: String,
+}
+fn review_recipient(
+    task: &Task,
+    request: Option<&ReviewRequest>,
+    policy: Option<&policy::Policy>,
+) -> Result<String> {
+    let Some(request) = request else {
+        return Ok(task.provider.clone());
+    };
+    if task.local
+        || request.key.len() != 64
+        || !request.key.bytes().all(|b| b.is_ascii_hexdigit())
+        || !matches!(request.provider.as_str(), "codex" | "claude")
+    {
+        return Err("Invalid review.".into());
+    }
+    if request.provider != task.provider && !policy.is_some_and(|p| p.cross_review) {
+        return Err("Enable cross-provider review in Project settings first.".into());
+    }
+    if request.provider == "claude" && !policy.is_some_and(|p| p.claude_trusted) {
+        return Err("Approve Claude access in Project settings first.".into());
+    }
+    Ok(request.provider.clone())
+}
+
 #[tauri::command]
 fn run_task(
     state: State<Shared>,
@@ -601,11 +692,11 @@ fn run_task(
     id: String,
     action: String,
     prompt: String,
-    review_key: Option<String>,
+    reviewer: Option<ReviewRequest>,
     setup_only: Option<bool>,
 ) -> Result<()> {
     let setup_only = setup_only.unwrap_or(false);
-    let review = review_key.is_some();
+    let review = reviewer.is_some();
     if prompt.trim().is_empty() || prompt.len() > 64000 || Uuid::parse_str(&action).is_err() {
         return Err("Enter a prompt up to 64 KB.".into());
     }
@@ -620,7 +711,10 @@ fn run_task(
     if task.local && (review || setup_only) {
         return Err("Review and setup require a task worktree.".into());
     }
-    let is_claude = task.provider == "claude";
+    let expected = policy::stored(&state.db.lock().unwrap(), &task.repo)?;
+    let recipient = review_recipient(&task, reviewer.as_ref(), expected.as_ref())?;
+    let review_key = reviewer.map(|r| r.key);
+    let is_claude = recipient == "claude";
     let binary = if is_claude {
         state.claude.clone()
     } else {
@@ -629,31 +723,51 @@ fn run_task(
     if !setup_only {
         binary.as_ref().map_err(err)?;
     }
-    let expected = policy::stored(&state.db.lock().unwrap(), &task.repo)?;
     if setup_only
         && (review || !task.setup_pending || expected.as_ref().is_none_or(|p| p.setup.is_empty()))
     {
         return Err("No pending setup command.".into());
     }
-    policy::authorize(&state.db.lock().unwrap(), &task, &expected, setup_only)?;
+    // Scope consent to the receiver, keeping the builder session and identity intact.
+    let mut authorized = state.task(&id)?;
+    authorized.provider = recipient.clone();
+    policy::authorize(
+        &state.db.lock().unwrap(),
+        &authorized,
+        &expected,
+        setup_only,
+    )?;
     state.restore(&task)?;
     let (tx, mut rx) = mpsc::unbounded_channel();
     {
         let mut live = state.live.lock().unwrap();
-        if !state.db.lock().unwrap().queue(
+        let mut db = state.db.lock().unwrap();
+        let current = db.task(&id).map_err(err)?;
+        if policy::stored(&db, &task.repo)? != expected
+            || current.provider != task.provider
+            || current.mode != task.mode
+            || current.model != task.model
+            || current.effort != task.effort
+            || current.fast != task.fast
+        {
+            return Err("Task settings changed. Review them before sending.".into());
+        }
+        if !db.enqueue(
             &id,
             &action,
-            if let Some(key) = review_key.as_ref() {
-                if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Err("Invalid review.".into());
+            if review {
+                if is_claude {
+                    "Requested a fresh read-only Claude review."
+                } else {
+                    "Requested a fresh read-only Codex review."
                 }
-                "Requested a fresh read-only review."
             } else if setup_only {
                 "Requested a setup retry."
             } else {
                 &prompt
             },
             review || setup_only,
+            Some(&recipient),
         )? {
             return Ok(());
         }
@@ -677,6 +791,11 @@ fn run_task(
             review,
         };
         let outcome: Result<&str> = async {
+            let _project=tokio::select!{
+                biased;
+                _=rx.recv()=>return Ok("Stopped"),
+                permit=s.project_slots.acquire(&task.repo,expected.as_ref().and_then(|p|p.concurrency))=>permit?,
+            };
             let slots=s.slots.lock().unwrap().1.clone();
             let _permit = tokio::select! {
             biased;
@@ -691,8 +810,9 @@ fn run_task(
             let t=s.task(&id)?;
             let path=s.path(&t)?;
             if t.mode!=task.mode {return Err("Task permissions changed. Check them and retry.".into())}
+            meter::admit(&s.db.lock().unwrap(),&id)?;
             if t.budget>0 && t.tokens.unwrap_or(0)>=t.budget{return Err("Task token limit reached.".into())}
-            policy::authorize(&s.db.lock().unwrap(),&t,&expected,setup_only)?;
+            policy::authorize(&s.db.lock().unwrap(),&authorized,&expected,setup_only)?;
             if !review && t.setup_pending {
                 let script=expected.as_ref().map_or("",|p|p.setup.as_str());
                 if !policy::setup(&session,&path,script,&mut rx).await? {return Ok("Stopped")}
@@ -714,7 +834,7 @@ fn run_task(
                 session.message("receipt",&format!("Review of {} · {} at {}", &key[..10],p.target,&p.tip[..8]))?;
                 (cwd,goal)
             }else{(path,prompt)};
-            policy::authorize(&s.db.lock().unwrap(),&t,&expected,setup_only)?;
+            policy::authorize(&s.db.lock().unwrap(),&authorized,&expected,setup_only)?;
             if rx.try_recv().is_ok(){return Ok("Stopped")}
             if is_claude {claude::run(&session,&binary,&cwd,&goal,rx).await}
             else {session.run(&binary, &cwd, &goal, rx).await}
@@ -743,7 +863,7 @@ fn run_task(
                     "A process may still be using this workspace. Cadence will recheck.",
                 );
             } else if let Err(e) = db.0.execute(
-                "UPDATE tasks SET status=?,pid=NULL,process_stamp=NULL,review_key=? WHERE id=?",
+                "UPDATE tasks SET status=?,running_provider=NULL,pid=NULL,process_stamp=NULL,review_key=? WHERE id=?",
                 params![
                     status,
                     if status == "Finished" {
@@ -805,6 +925,13 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            reference_file,
+            dictate,
+            models::list_models,
+            models::choose_model,
+            privacy::connections,
+            meter::set_spending,
+            meter::dismiss_context,
             project_policy,
             save_policy,
             task_mode,
@@ -843,6 +970,40 @@ fn main() {
 mod project_tests {
     use super::*;
     use std::path::Path;
+    #[test]
+    fn review_requires_opt_in_for_the_actual_receiver() {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        db.0.execute("INSERT INTO projects VALUES('repo')", [])
+            .unwrap();
+        db.prepare("one", "repo", "sha", "task", 0).unwrap();
+        let task = db.task("one").unwrap();
+        let mut request = ReviewRequest {
+            key: "a".repeat(64),
+            provider: "codex".into(),
+        };
+        assert_eq!(
+            review_recipient(&task, Some(&request), None).unwrap(),
+            "codex"
+        );
+        let mut p = policy::Policy {
+            identity: "stamp".into(),
+            setup: String::new(),
+            mode: "supervised".into(),
+            claude_trusted: false,
+            cross_review: false,
+            concurrency: None,
+        };
+        request.provider = "claude".into();
+        assert!(review_recipient(&task, Some(&request), Some(&p)).is_err());
+        p.cross_review = true;
+        assert!(review_recipient(&task, Some(&request), Some(&p)).is_err());
+        p.claude_trusted = true;
+        assert_eq!(
+            review_recipient(&task, Some(&request), Some(&p)).unwrap(),
+            "claude"
+        );
+        assert_eq!(db.task("one").unwrap().provider, "codex");
+    }
     #[test]
     fn local_tasks_share_one_folder_without_git_or_setup() {
         let dir = tempfile::tempdir().unwrap();

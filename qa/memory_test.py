@@ -25,6 +25,14 @@ class MemoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "attribute"):
                 memory.group(table, lambda p: -1, 101, [])
 
+    def test_explicit_root_cannot_select_a_helper_or_another_app(self):
+        exe = "/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)"
+        table = {1: (0, exe), 2: (1, exe), 3: (0, exe)}
+        self.assertEqual(memory.roots("t3", table), [1, 3])
+        self.assertEqual(memory.roots("t3", table, 3), [3])
+        self.assertEqual(memory.roots("t3", table, 2), [])
+        self.assertEqual(memory.roots("cadence", table, 3), [])
+
     def test_sampler_is_excluded(self):
         pid = os.getpid()
         with self.assertRaisesRegex(ValueError, "Sampler belongs"):

@@ -447,16 +447,6 @@ header .btn {
 .composer {
   padding: 10px var(--gutter) 15px;
 }
-.box {
-  padding: 12px 12px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--raised);
-  box-shadow: 0 3px 12px #0001;
-}
-.box:focus-within {
-  border-color: #7de486;
-}
 textarea {
   display: block;
   resize: none;
@@ -469,27 +459,6 @@ textarea {
 textarea::placeholder,
 input::placeholder {
   color: var(--sub);
-}
-.tools {
-  gap: 4px;
-}
-.tools button {
-  padding: 7px 6px;
-  font-size: 13px;
-  gap: 5px;
-}
-.tools svg {
-  width: 14px;
-  height: 14px;
-}
-.tools .send {
-  height: 31px;
-  width: 31px;
-  border-radius: 6px;
-}
-.send svg {
-  width: 18px;
-  height: 18px;
 }
 .foot {
   margin: 9px 2px 0;
@@ -946,9 +915,6 @@ nav kbd,
 #app button:disabled {
   opacity: 0.55;
 }
-.tools button.btn {
-  padding: 6px 10px;
-}
 dialog input {
   font-weight: 400;
 }
@@ -1234,7 +1200,6 @@ dialog select {
     padding-inline: 8px;
     font-size: 13px;
   }
-  #app .tools button,
   #app .foot,
   #app .tag {
     font-size: 12px;

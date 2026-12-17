@@ -38,12 +38,13 @@ def processes():
     return table
 
 
-def roots(app, table):
+def roots(app, table, target=None):
     name = r"cadence" if app == "cadence" else r"T3 Code(?: \(Beta\))?"
     pattern = re.compile(rf"/{name}\.app/Contents/MacOS/{name}$", re.I)
     # Electron may run the same executable for both the app and server.
     return [pid for pid, (parent, exe) in table.items()
-            if pattern.search(exe) and table.get(parent, (None, ""))[1] != exe]
+            if (target is None or pid == target) and pattern.search(exe)
+            and table.get(parent, (None, ""))[1] != exe]
 
 
 def role(exe, app_exe):
@@ -102,7 +103,7 @@ def observe(args):
     responsible.argtypes = [ctypes.c_int]
     responsible.restype = ctypes.c_int
     table = processes()
-    choices = roots(args.app, table)
+    choices = roots(args.app, table, args.pid)
     if len(choices) != 1:
         raise ValueError(f"Expected one packaged {args.app} app. Found {len(choices)}.")
     root = choices[0]
@@ -174,6 +175,7 @@ def main():
     parser.add_argument("--samples", type=int, default=15)
     parser.add_argument("--tail", type=int, default=5)
     parser.add_argument("--interval", type=float, default=1)
+    parser.add_argument("--pid", type=int, help="Select a specific packaged app root when testing a separate profile.")
     parser.add_argument("--extra-pid", type=int, action="append", default=[])
     args = parser.parse_args()
     if not 1 <= args.tail <= args.samples or not 0.25 <= args.interval <= 60:

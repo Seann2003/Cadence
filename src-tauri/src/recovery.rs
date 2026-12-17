@@ -6,7 +6,7 @@ use std::{io, mem::MaybeUninit};
 use uuid::Uuid;
 
 // Unlike wall time, the kernel boot identifier survives sleep and clock changes.
-fn boot() -> Result<Uuid> {
+pub(crate) fn boot() -> Result<Uuid> {
     let mut bytes = [0u8; 37];
     let mut size = bytes.len();
     // SAFETY: sysctl receives a writable buffer with its exact capacity and no new value.
@@ -27,7 +27,7 @@ fn boot() -> Result<Uuid> {
 
 // The app launches a separate process group per provider and retains the
 // leader until teardown. A different process at the same PID is not ours.
-fn identity(pid: i32, boot: Uuid) -> Option<String> {
+pub(crate) fn identity(pid: i32, boot: Uuid) -> Option<String> {
     if pid <= 1 {
         return None;
     }

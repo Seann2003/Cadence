@@ -16,6 +16,9 @@ export type Task = {
   setup_pending: boolean;
   cleaned: boolean;
   has_thread: boolean;
+  model: string | null;
+  effort: string | null;
+  fast: boolean;
 };
 export type Message = { id: number; role: string; body: string };
 export type Approval = {
@@ -31,8 +34,11 @@ export type Policy = {
   mode: string;
   setup: string;
   claude_trusted: boolean;
+  concurrency: number | null;
+  cross_review: boolean;
 };
 export type Snapshot = {
+  meters?: Record<string, import("./Metering").Meter>;
   policies: Record<string, Policy>;
   claude: string | null;
   claude_error: string | null;

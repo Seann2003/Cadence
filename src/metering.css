@@ -1,0 +1,15 @@
+.spendSettings {
+  margin: 14px 0;
+  padding: 12px 0;
+  border-block: 1px solid var(--line);
+}
+.spendSettings summary {
+  cursor: pointer;
+  color: var(--ink);
+}
+.spendSettings p {
+  font-size: 14px;
+}
+.spendSettings p.amber {
+  color: var(--amber);
+}
