@@ -434,6 +434,7 @@ mod tests {
             let live = Mutex::new(live);
             let db = Mutex::new(db);
             let session = |id| Session {
+                limits: None,
                 db: &db,
                 live: &live,
                 review: false,

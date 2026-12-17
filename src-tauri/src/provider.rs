@@ -99,6 +99,7 @@ fn checked_version(path: &Path) -> Result<String> {
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Approval {
+    pub agent: Option<String>,
     pub key: String,
     pub command: String,
     pub reason: String,
@@ -128,6 +129,7 @@ impl Live {
     }
 }
 pub struct Session<'a> {
+    pub limits: Option<crate::agents::Limits>,
     pub db: &'a Mutex<Db>,
     pub live: &'a Mutex<HashMap<String, Live>>,
     pub review: bool,
@@ -216,6 +218,7 @@ fn request(v: &Value) -> Option<Approval> {
         return None;
     }
     Some(Approval {
+        agent: None,
         key: Uuid::new_v4().to_string(),
         command: command.into(),
         reason: redact(
@@ -255,10 +258,27 @@ fn isolated_servers(status: &Value) -> bool {
             .is_some_and(|items| items.iter().all(|item| item["runtimeStatus"] == "disabled"))
 }
 
-fn spawn(binary: &Path, path: &Path, restricted: bool) -> Result<(tokio::process::Child, String)> {
+fn spawn(
+    binary: &Path,
+    path: &Path,
+    restricted: bool,
+    helpers: usize,
+) -> Result<(tokio::process::Child, String)> {
     let expected = checked_version(binary)?;
     let mut cmd = Command::new(binary);
     cmd.arg("app-server");
+    if helpers == 0 {
+        cmd.args(["--disable", "multi_agent", "-c", "agents.enabled=false"]);
+    } else {
+        cmd.args([
+            "--enable",
+            "multi_agent",
+            "-c",
+            "agents.enabled=true",
+            "-c",
+            &format!("agents.max_threads={helpers}"),
+        ]);
+    }
     if restricted {
         for feature in EXTENSIONS {
             cmd.args(["--disable", feature]);
@@ -314,6 +334,7 @@ async fn handshake(
     pipe: &mut ChildStdin,
     reader: &mut BufReader<ChildStdout>,
     restricted: bool,
+    helpers: usize,
 ) -> Result<(String, Option<Value>)> {
     write(pipe,json!({"method":"initialize","id":1,"params":{"clientInfo":{"name":"cadence","version":env!("CARGO_PKG_VERSION")}}})).await?;
     let version = reply(reader, 1).await?;
@@ -331,6 +352,13 @@ async fn handshake(
     .await?;
     let settings = reply(reader, 2).await?;
     let config = &settings["config"];
+    let enabled = helpers > 0;
+    if config["features"]["multi_agent"] != enabled
+        || config["agents"]["enabled"] != enabled
+        || enabled && config["agents"]["max_concurrent_threads_per_session"] != helpers
+    {
+        return Err("Codex did not confirm the requested subagent limits. No prompt sent.".into());
+    }
     if !private(config) {
         return Err("Analytics or exporter opt-outs could not be confirmed.".into());
     }
@@ -358,11 +386,11 @@ async fn handshake(
 pub async fn models(binary: &Path) -> Result<Value> {
     let tmp = tempfile::tempdir().map_err(error)?;
     let path = tmp.path().canonicalize().map_err(error)?;
-    let (mut child, expected) = spawn(binary, &path, true)?;
+    let (mut child, expected) = spawn(binary, &path, true, 0)?;
     let mut pipe = child.stdin.take().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap());
     let result=timeout(Duration::from_secs(20),async {
-        handshake(&expected,&path,&mut pipe,&mut reader,true).await?;
+        handshake(&expected,&path,&mut pipe,&mut reader,true,0).await?;
         let mut models=vec![];
         let mut cursor=Value::Null;
         for id in 6..16 {
@@ -385,11 +413,11 @@ pub async fn models(binary: &Path) -> Result<Value> {
 pub async fn refresh_limits(binary: &Path, db: &Mutex<Db>) -> Result<()> {
     let tmp = tempfile::tempdir().map_err(error)?;
     let path = tmp.path().canonicalize().map_err(error)?;
-    let (mut child, expected) = spawn(binary, &path, true)?;
+    let (mut child, expected) = spawn(binary, &path, true, 0)?;
     let mut pipe = child.stdin.take().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap());
     let result=timeout(Duration::from_secs(20),async {
-        let (owner,_)=handshake(&expected,&path,&mut pipe,&mut reader,true).await?;
+        let (owner,_)=handshake(&expected,&path,&mut pipe,&mut reader,true,0).await?;
         db.lock().unwrap().account(&owner).map_err(error)?;
         if owner.is_empty(){return Err("Sign in to Codex with a supported account to see usage.".to_string())}
         write(&mut pipe,json!({"method":"account/rateLimits/read","id":6,"params":{"excludeResetCreditDetails":true}})).await?;
@@ -442,7 +470,12 @@ impl Session<'_> {
     ) -> Result<&'static str> {
         let task = self.db(|d| d.task(self.id))?;
         let restricted = self.review || matches!(task.mode.as_str(), "read-only" | "auto");
-        let (mut child, expected) = spawn(binary, path, restricted)?;
+        let (mut child, expected) = spawn(
+            binary,
+            path,
+            restricted,
+            self.limits.map_or(0, |l| l.helpers),
+        )?;
         let pid = child.id().ok_or("No process identity")?;
         let pipe = child.stdin.take().unwrap();
         let reader = BufReader::new(child.stdout.take().unwrap());
@@ -487,11 +520,12 @@ impl Session<'_> {
 
         let mut thread = None::<String>;
         let mut turn = None::<String>;
-        let mut pending = HashMap::<String, Value>::new();
+        let mut pending = HashMap::<String, (Value, String, String)>::new();
+        let mut approval_ids = std::collections::HashSet::new();
         let mut seen = std::collections::HashSet::new();
         let (mut owner, overrides) = tokio::select! {
             _=rx.recv()=>return Ok("Stopped"),
-            res=timeout(Duration::from_secs(60),handshake(expected,path,&mut pipe,&mut reader,restricted))=>res.map_err(|_|"Codex startup timed out.")??,
+            res=timeout(Duration::from_secs(60),handshake(expected,path,&mut pipe,&mut reader,restricted, self.limits.map_or(0, |l| l.helpers)))=>res.map_err(|_|"Codex startup timed out.")??,
         };
         self.db(|d| d.account(&owner))?;
         let mode = if self.review {
@@ -548,7 +582,7 @@ impl Session<'_> {
                 continue
             }
             Some(Input::Reply(key,allow))=>{
-            let Some(id)=pending.remove(&key) else{continue};
+            let Some((id,_,_))=pending.remove(&key) else{continue};
             write(&mut pipe,json!({"id":id,"result":{"decision":if allow{"accept"}else{"decline"}}})).await?;
             self.message("system",if allow{"Command allowed once."}else{"Command denied."})?;
             if pending.is_empty(){self.state("Running")?}
@@ -682,16 +716,22 @@ impl Session<'_> {
             let method = value["method"].as_str().unwrap_or("");
             let ours = thread.is_some() && p["threadId"].as_str() == thread.as_deref();
             if value.get("id").is_some() {
-                if mode == "supervised"
-                    && ours
-                    && turn.is_some()
-                    && p["turnId"].as_str() == turn.as_deref()
-                {
-                    if let Some(req) = request(&value) {
-                        if pending.values().any(|id| id == &value["id"]) {
-                            return Err("Duplicate approval id".into());
-                        }
-                        pending.insert(req.key.clone(), value["id"].clone());
+                let target = p["threadId"].as_str().unwrap_or("");
+                let turn_id = p["turnId"].as_str().unwrap_or("");
+                let helper = activity
+                    .as_ref()
+                    .and_then(|log| log.requester(target, turn_id));
+                let lead = ours && turn.as_deref() == Some(turn_id);
+                if !approval_ids.insert(value["id"].to_string()) {
+                    return Err("Duplicate provider request id.".into());
+                }
+                if mode == "supervised" && (lead || helper.is_some()) {
+                    if let Some(mut req) = request(&value) {
+                        req.agent = helper.map(str::to_owned);
+                        pending.insert(
+                            req.key.clone(),
+                            (value["id"].clone(), target.into(), turn_id.into()),
+                        );
                         self.live
                             .lock()
                             .unwrap()
@@ -748,21 +788,35 @@ impl Session<'_> {
                     agent_reads.insert(id, child);
                 }
             }
-            if !ours {
-                continue;
-            }
-            if method == "serverRequest/resolved" {
-                pending.retain(|_, id| id != &p["requestId"]);
-                self.live
-                    .lock()
-                    .unwrap()
-                    .get_mut(self.id)
-                    .unwrap()
-                    .requests
-                    .retain(|r| pending.contains_key(&r.key));
-                if pending.is_empty() {
-                    self.state("Running")?
+            // Resolve only the matching thread's callback. Retire all
+            // outstanding child callbacks when that child finishes or moves
+            // to a different turn, even if the provider omits resolved.
+            if !pending.is_empty() {
+                let old = pending.len();
+                pending.retain(|_, (request_id, target, t)| {
+                    if method == "serverRequest/resolved"
+                        && p["threadId"] == *target
+                        && p["requestId"] == *request_id
+                    {
+                        return false;
+                    }
+                    thread.as_ref() == Some(target)
+                        || activity
+                            .as_ref()
+                            .is_some_and(|a| a.requester(target, t).is_some())
+                });
+                if pending.len() != old {
+                    if let Some(live) = self.live.lock().unwrap().get_mut(self.id) {
+                        live.requests.retain(|r| pending.contains_key(&r.key));
+                    }
+                    if pending.is_empty() {
+                        self.state("Running")?;
+                    } else {
+                        (self.notify)();
+                    }
                 }
+            }
+            if !ours {
                 continue;
             }
             if turn.is_none()
@@ -838,7 +892,10 @@ impl Session<'_> {
                             Ok(changed)
                         }
                     })?;
-                    (self.notify)()
+                    (self.notify)();
+                    if let Some(log) = &activity {
+                        log.check_spend(self)?;
+                    }
                 }
                 "turn/completed" => {
                     return match p["turn"]["status"].as_str() {
@@ -976,6 +1033,7 @@ mod tests {
                 db: &db,
                 live: &live,
                 id,
+                limits: (id == "accept").then(crate::agents::Limits::default),
                 notify: &|| {},
                 review: false,
             };
@@ -989,12 +1047,25 @@ mod tests {
                     .lock()
                     .unwrap()
                     .values()
-                    .filter(|s| !s.requests.is_empty())
+                    .filter(|s| s.requests.iter().any(|r| r.command != "echo stale"))
                     .count()
                     == 2
                 {
                     break;
                 }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            {
+                let mut tasks = live.lock().unwrap();
+                let child = tasks.get_mut("accept").unwrap();
+                assert_eq!(child.requests.len(), 1);
+                let request = child.requests.last().unwrap();
+                assert_eq!(request.agent.as_deref(), Some("Ada"));
+                let key = request.key.clone();
+                child.answer(&key, true).unwrap();
+                assert!(child.answer(&key, false).is_err());
+            }
+            while live.lock().unwrap()["accept"].requests.is_empty() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             let mut tasks = live.lock().unwrap();
@@ -1067,6 +1138,7 @@ mod tests {
             live: &live,
             id: "accept",
             review: true,
+            limits: None,
             notify: &|| {},
         };
         let outcome = timeout(

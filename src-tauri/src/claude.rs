@@ -515,6 +515,7 @@ fn approval(root: &Path, req: &Value) -> Option<Approval> {
     Some(Approval {
         key: Uuid::new_v4().to_string(),
         command,
+        agent: None,
         reason: "Claude requests a one-time file change.".into(),
         cwd: root.to_str()?.into(),
     })
@@ -534,10 +535,9 @@ pub async fn run(
     path: &Path,
     goal: &str,
     rx: UnboundedReceiver<Input>,
-    agents: bool,
 ) -> Result<&'static str> {
     let expected = GATE.checked_version(binary)?;
-    run_verified(session, binary, path, goal, rx, &expected, agents).await
+    run_verified(session, binary, path, goal, rx, &expected).await
 }
 
 async fn run_verified(
@@ -547,7 +547,6 @@ async fn run_verified(
     goal: &str,
     rx: UnboundedReceiver<Input>,
     expected: &str,
-    agents: bool,
 ) -> Result<&'static str> {
     let task = session.db(|d| d.task(session.id))?;
     let mode = match (session.review, task.mode.as_str()) {
@@ -564,6 +563,7 @@ async fn run_verified(
     Uuid::parse_str(&id).map_err(|_| "Invalid Claude session ID.")?;
     let path = path.canonicalize().map_err(err)?;
     let fast = task.provider == "claude" && task.fast;
+    let agents = session.limits.is_some();
     let mut cmd = mode.command(binary, &path, &id, resume, fast, agents);
     if let Some(source) = task.source_session.filter(|_| !session.review && !resume) {
         let source = Uuid::parse_str(&source).map_err(|_| "Invalid Claude source session.")?;
@@ -704,12 +704,6 @@ impl Turn<'_> {
             }
             if let Some(log) = &mut activity {
                 log.claude(session, &v)?;
-                // Keep child tool calls and context separate from the lead.
-                if v["type"] == "assistant"
-                    && (!v["parent_tool_use_id"].is_null() || !v["agent_id"].is_null())
-                {
-                    continue;
-                }
             }
             match v["type"].as_str() {
                 Some("system") if v["subtype"] == "init" => {
@@ -821,14 +815,25 @@ impl Turn<'_> {
                 }
                 Some("assistant") if ready => {
                     let msg = &v["message"];
+                    let child = !v["parent_tool_use_id"].is_null() || !v["agent_id"].is_null();
                     if let (Some(id), Some(n)) = (msg["id"].as_str(), tokens(&msg["usage"])) {
                         if counted.insert(id.to_owned()) {
                             estimate = estimate.checked_add(n).ok_or("Invalid Claude usage.")?;
-                            last_request = msg["model"].as_str().map(|model| (model.to_owned(), n));
+                            if !child {
+                                last_request =
+                                    msg["model"].as_str().map(|model| (model.to_owned(), n));
+                            }
                             update_tokens(prior, estimate, None)?;
+                            if let Some(log) = &activity {
+                                log.check_spend(session)?;
+                            }
                         }
                     }
-                    for block in v["message"]["content"].as_array().into_iter().flatten() {
+                    // Count helper usage without duplicating its tools in the lead transcript.
+                    if child {
+                        continue;
+                    }
+                    for block in msg["content"].as_array().into_iter().flatten() {
                         if block["type"] == "tool_use" {
                             if let Some(tool) = block["name"]
                                 .as_str()
@@ -877,6 +882,9 @@ impl Turn<'_> {
                     // A steer at the final response boundary is queued by Claude
                     // as another command in this same process. Never resubmit it.
                     if steering.is_some() && !followup {
+                        if let Some(log) = &activity {
+                            log.check_spend(session)?;
+                        }
                         followup = true;
                         ready = false;
                         prior = session.db(|d| d.task(session.id))?.tokens.unwrap_or(0);
@@ -903,7 +911,7 @@ pub async fn steer_fixture(
     rx: UnboundedReceiver<Input>,
 ) -> Result<&'static str> {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qa/claude_fixture.py");
-    run_verified(session, &fixture, path, goal, rx, VERSION, false).await
+    run_verified(session, &fixture, path, goal, rx, VERSION).await
 }
 
 #[cfg(test)]
@@ -1068,6 +1076,7 @@ mod tests {
                 db: &db,
                 live: &live,
                 id,
+                limits: (goal == "accept").then(crate::agents::Limits::default),
                 notify: &|| {},
                 review: goal == "review",
             };
@@ -1086,7 +1095,10 @@ mod tests {
                                     .any(|r| r.command.contains("do not persist"))
                                 {
                                     assert_eq!(active.requests.len(), 1);
-                                    assert_eq!(s.db(|d| d.task(id)).unwrap().tokens, Some(8));
+                                    assert_eq!(
+                                        s.db(|d| d.task(id)).unwrap().tokens,
+                                        Some(if goal == "accept" { 105 } else { 8 })
+                                    );
                                     let key = active.requests[0].key.clone();
                                     active.answer(&key, goal == "accept").unwrap();
                                     assert!(active.answer(&key, true).is_err());
@@ -1098,10 +1110,7 @@ mod tests {
                     }
                 };
                 let result = timeout(Duration::from_secs(10), async {
-                    tokio::join!(
-                        run_verified(&s, binary, path, goal, rx, VERSION, goal == "accept"),
-                        answer
-                    )
+                    tokio::join!(run_verified(&s, binary, path, goal, rx, VERSION), answer)
                 })
                 .await
                 .unwrap();
@@ -1180,6 +1189,7 @@ mod tests {
         let d = db.lock().unwrap();
         let messages = d.messages("a", None).unwrap();
         assert_eq!(messages[0].role, "claude_reviewer");
+        assert!(!messages.iter().any(|m| m.body == "Claude · Read"));
         assert!(!messages
             .iter()
             .any(|m| m.body.contains("do not persist") || m.body.contains('@')));

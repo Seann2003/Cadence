@@ -10,6 +10,7 @@ export type Task = {
   warned: boolean;
   draft: string;
   last_message_id: number | null;
+  detached_run: string | null;
   agent_count: number;
   agent_revision: number | null;
   provider: string;
@@ -38,6 +39,7 @@ export type Message = {
     | null;
 };
 export type Approval = {
+  agent?: string | null;
   key: string;
   command: string;
   cwd: string;

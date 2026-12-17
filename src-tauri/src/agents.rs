@@ -7,6 +7,31 @@ use serde_json::Value;
 use std::path::Path;
 use tauri::State;
 
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Limits {
+    pub helpers: usize,
+    pub tokens: i64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            helpers: 2,
+            tokens: 100_000,
+        }
+    }
+}
+
+impl Limits {
+    pub fn validate(self) -> Result<()> {
+        if !(1..=8).contains(&self.helpers) || !(1..=10_000_000).contains(&self.tokens) {
+            return Err("Choose 1–8 helpers and 1–10,000,000 tokens for the turn.".into());
+        }
+        Ok(())
+    }
+}
+
 #[tauri::command]
 pub fn agent_activity(state: State<Shared>, id: String) -> Result<Option<Value>> {
     read(&state.db.lock().unwrap(), &id)
@@ -30,6 +55,8 @@ struct Agent {
     tool_id: Option<String>,
     #[serde(skip)]
     codex_tokens: Option<i64>,
+    #[serde(skip)]
+    turn: Option<String>,
     name: String,
     model: String,
     status: &'static str,
@@ -59,6 +86,7 @@ impl Agent {
             model: String::new(),
             tool_id: None,
             codex_tokens: None,
+            turn: None,
             status: "Running",
             events: Vec::new(),
             result: String::new(),
@@ -117,6 +145,8 @@ pub struct Activity {
     agents: Vec<Agent>,
     #[serde(skip)]
     pub metadata_requests: Vec<String>,
+    #[serde(skip)]
+    prior_tokens: i64,
 }
 
 impl Activity {
@@ -127,6 +157,7 @@ impl Activity {
             provider,
             agents: vec![lead],
             metadata_requests: Vec::new(),
+            prior_tokens: session.db(|db| db.task(session.id))?.tokens.unwrap_or(0),
         };
         log.save(session)?;
         Ok(log)
@@ -145,7 +176,42 @@ impl Activity {
         if changed > 0 {
             (session.notify)();
         }
+        if self.agents.len() - 1 > session.limits.map_or(0, |l| l.helpers) {
+            return Err(
+                "Stopped the turn because the provider exceeded the allowed helper count.".into(),
+            );
+        }
         Ok(())
+    }
+
+    // Provider events are metering checkpoints. The task limit and USD
+    // estimate include all prior turns. Only the turn allowance resets.
+    pub fn check_spend(&self, session: &Session<'_>) -> Result<()> {
+        let Some(limits) = session.limits else {
+            return Ok(());
+        };
+        let db = session.db.lock().unwrap();
+        let task = db.task(session.id).map_err(crate::err)?;
+        let total = task.tokens.unwrap_or(0);
+        if total.saturating_sub(self.prior_tokens) >= limits.tokens
+            || task.budget > 0 && total >= task.budget
+        {
+            return Err("Stopped the delegated turn at the reported token limit.".into());
+        }
+        crate::meter::admit(&db, session.id)
+    }
+
+    pub fn requester(&self, id: &str, turn: &str) -> Option<&str> {
+        self.agents
+            .iter()
+            .skip(1)
+            .find(|agent| {
+                agent.id == id
+                    && agent.codex_tokens.is_some()
+                    && agent.status == "Running"
+                    && agent.turn.as_deref() == Some(turn)
+            })
+            .map(|agent| agent.name.as_str())
     }
 
     fn child(&mut self, id: &str) -> Option<&mut Agent> {
@@ -219,11 +285,22 @@ impl Activity {
             let agent = &mut self.agents[index];
             match method {
                 "turn/started" => {
+                    if p["turn"]["rootTurnId"] != turn {
+                        // A new turn supersedes any outstanding approval for
+                        // this helper, even if its new root is unrelated.
+                        agent.turn = None;
+                        return Ok(());
+                    }
+                    agent.turn = key(&p["turn"]["id"]).map(str::to_owned);
                     agent.status = "Running";
                     agent.result.clear();
                     return self.save(session);
                 }
                 "turn/completed" => {
+                    if agent.turn.as_ref().is_some_and(|t| p["turn"]["id"] != *t) {
+                        return Ok(());
+                    }
+                    agent.turn = None;
                     agent.update(&p["turn"]["status"], &Value::Null);
                     return self.save(session);
                 }
@@ -243,6 +320,7 @@ impl Activity {
                             })?;
                             agent.codex_tokens = Some(total);
                             (session.notify)();
+                            self.check_spend(session)?;
                         }
                     }
                     return Ok(());
@@ -445,6 +523,58 @@ mod tests {
     use std::sync::Mutex;
 
     #[test]
+    fn delegated_limits_apply_to_distinct_helpers_and_incremental_spending() {
+        for (helpers, tokens) in [(0, 1), (9, 1), (1, 0), (1, 10_000_001)] {
+            assert!(Limits { helpers, tokens }.validate().is_err());
+        }
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        db.0.execute("INSERT INTO projects VALUES('repo')", [])
+            .unwrap();
+        db.prepare("task", "repo", "base", "Task", 0).unwrap();
+        db.0.execute("UPDATE tasks SET tokens=900", []).unwrap();
+        let session = Session {
+            db: &Mutex::new(db),
+            live: &Mutex::default(),
+            id: "task",
+            review: false,
+            limits: Some(Limits {
+                helpers: 1,
+                tokens: 100,
+            }),
+            notify: &|| {},
+        };
+        let mut log = Activity::start(&session, "Claude", &Value::Null).unwrap();
+        for id in ["first", "first"] {
+            log.claude(&session,&serde_json::json!({"type":"system","subtype":"task_started","task_id":id,"task_type":"local_agent"})).unwrap();
+        }
+        log.check_spend(&session).unwrap();
+        session
+            .db(|d| d.0.execute("UPDATE tasks SET tokens=1000", []))
+            .unwrap();
+        assert!(log
+            .check_spend(&session)
+            .unwrap_err()
+            .contains("token limit"));
+        session
+            .db(|d| {
+                d.0.execute_batch(
+                    "UPDATE tasks SET tokens=950;
+            INSERT INTO task_meters(task,rate_micros,limit_cents) VALUES('task',20000000,1);",
+                )
+            })
+            .unwrap();
+        assert!(log
+            .check_spend(&session)
+            .unwrap_err()
+            .contains("spending limit"));
+        let second = serde_json::json!({"type":"system","subtype":"task_started","task_id":"second","task_type":"local_agent"});
+        assert!(log
+            .claude(&session, &second)
+            .unwrap_err()
+            .contains("helper count"));
+    }
+
+    #[test]
     fn bounded_report_survives_restart_until_the_next_accepted_turn() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("activity.sqlite");
@@ -459,6 +589,7 @@ mod tests {
                 live: &Mutex::default(),
                 id: "a",
                 review: false,
+                limits: None,
                 notify: &|| {},
             };
             let mut log = Activity::start(&session, "Codex", &Value::Null).unwrap();
@@ -469,8 +600,8 @@ mod tests {
                 }
             }
             assert!(log.child("overflow").is_none());
-            log.save(&session).unwrap();
-            log.save(&session).unwrap();
+            assert!(log.save(&session).unwrap_err().contains("helper count"));
+            assert!(log.save(&session).is_err());
         }
         let mut db = Db::open(&path).unwrap();
         assert_eq!(db.task("a").unwrap().agent_revision, Some(2));
