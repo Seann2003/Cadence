@@ -165,7 +165,8 @@ mod tests {
             for (id, repo, pid) in [("lost", "a", leader.id()), ("other", "b", other.id())] {
                 db.prepare(id, repo, "abc", id, 0).unwrap();
                 db.status(id, "Ready").unwrap();
-                db.enqueue(id, id, "run", false, Some("codex")).unwrap();
+                db.enqueue(id, id, "run", false, Some("codex"), None)
+                    .unwrap();
                 recovery::starting(&db, id).unwrap();
                 recovery::register(&db, id, pid).unwrap();
                 db.status(id, "Running").unwrap();

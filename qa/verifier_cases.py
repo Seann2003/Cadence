@@ -1,4 +1,4 @@
-"""Build six synthetic review inputs and check the private labels offline."""
+"""Build twenty synthetic review inputs and check the private labels offline."""
 
 import json
 
@@ -87,5 +87,105 @@ e, f = pair(
     cleanup,
 )
 
-# The private key and exercises never enter any model request.
-print(json.dumps([b, e, c, a, d, f]))
+g, h = pair(
+    "Accept a local check only when it passed on exactly the current target commit "
+    "and candidate tree. Both identities are stable nonempty strings.",
+    """def verified(passed, checked, target, candidate):
+    return passed and checked == (target, candidate)
+""",
+    "checked == (target, candidate)", "checked[1] == candidate",
+    lambda s: s["verified"](True, ("a", "b"), "a", "b")
+    and not s["verified"](True, ("a", "b"), "c", "b")
+    and not s["verified"](False, ("a", "b"), "a", "b"),
+)
+
+i, j = pair(
+    "List every accessible open issue from a finite GitHub page sequence. "
+    "Each page contains issues mixed with pull requests. Empty filtered pages "
+    "can have a successor. The last next cursor is None.",
+    """def issues(fetch):
+    rows, cursor = [], None
+    while True:
+        page, cursor = fetch(cursor)
+        visible = [x for x in page if x['type'] == 'issue']
+        rows.extend(visible)
+        if cursor is None:
+            return rows
+""",
+    "cursor is None", "cursor is None or not visible",
+    lambda s: s["issues"]({None: ([{"type": "pr"}], 2),
+                            2: ([{"type": "issue"}], None)}.__getitem__) == [{"type": "issue"}],
+)
+
+k, l = pair(
+    "Process serialized delivery confirmations. Only the matching pending ticket "
+    "can unblock an active request. Return the original state for delayed confirmations.",
+    """def acknowledge(pending, received):
+    if pending == received:
+        return None
+    return pending
+""",
+    "pending == received", "pending and received",
+    lambda s: s["acknowledge"]("retry", "original") == "retry"
+    and s["acknowledge"]("retry", "retry") is None,
+)
+
+m, n = pair(
+    "Include notes for the selected slash-separated package directory and descendants "
+    "only. Paths are normalized nonempty relative POSIX directories without trailing slashes.",
+    """def include(scope, package):
+    return package == scope or package.startswith(scope + '/')
+""",
+    "scope + '/'", "scope",
+    lambda s: s["include"]("app", "app/web") and s["include"]("app", "app")
+    and not s["include"]("app", "apple"),
+)
+
+def cancellation(scope):
+    seen = []
+    finish = scope["finish"]
+    finish(1, 1, True, lambda: seen.append("cancelled"))
+    finish(1, 2, False, lambda: seen.append("expired"))
+    finish(1, 1, False, lambda: seen.append("current"))
+    return seen == ["current"]
+
+
+o, p = pair(
+    "Commit an output only while its generation is active and not cancelled. "
+    "All arguments are a consistent snapshot and save is synchronous.",
+    """def finish(active, generation, cancelled, save):
+    if active == generation and not cancelled:
+        save()
+""",
+    " and not cancelled", "",
+    cancellation,
+)
+
+q, r = pair(
+    "For serialized successful payments, apply each (account, request) once, "
+    "including after a retry. Return the new balance in integer cents.",
+    """def apply(balance, seen, account, request, cents):
+    key = (account, request)
+    if key not in seen:
+        seen.add(key)
+        balance -= cents
+    return balance
+""",
+    "(account, request)", "request",
+    lambda s: s["apply"](100, {("A", 2)}, "A", 2, 20) == 100
+    and s["apply"](100, {("A", 2)}, "B", 2, 20) == 80,
+)
+
+t, u = pair(
+    "Certify a test run only when the process succeeded, at least one test ran "
+    "and none failed. Counts are nonnegative and exclude skipped tests.",
+    """def certify(exit_code, ran, failed):
+    return exit_code == 0 and ran > 0 and failed == 0
+""",
+    "ran > 0", "ran >= 0",
+    lambda s: s["certify"](0, 1, 0) and not s["certify"](0, 0, 0)
+    and not s["certify"](1, 2, 1),
+)
+
+# Preserve the six-case baseline. The answer key and exercises stay local.
+print(json.dumps([b, e, c, a, d, f, g, j, k, n, p, q, u, h, i, l, m, o, r, t]))

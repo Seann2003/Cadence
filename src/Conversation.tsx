@@ -128,7 +128,7 @@ export const Conversation = memo(function Conversation({
         </div>
       );
     }
-    if (m.role === "user")
+    if (m.role === "user" || m.role === "repair")
       return (
         <div className="prompt" key={m.id}>
           {m.body}

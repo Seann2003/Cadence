@@ -164,6 +164,7 @@ fn exercise(app: &AppHandle) {
             None,
             Some(goal == "activity"),
             None,
+            None,
         )
         .unwrap();
     };
@@ -174,7 +175,7 @@ fn exercise(app: &AppHandle) {
     };
     // Wait for WebKit to mount its change listener before issuing the first turn.
     until("initial composer", || {
-        web(app, "document.querySelector('textarea') !== null")
+        web(app, "document.querySelector('textarea') !== null && document.querySelector('.workflowPicker select')?.value === 'Build'")
     });
     if let Some(dir) = resource_dir() {
         return resources::run(app, id, start, &dir);
@@ -207,6 +208,57 @@ fn exercise(app: &AppHandle) {
     });
     println!(
         "PASS: native Git preview included a new task file and unconfirmed bypass was rejected"
+    );
+    until("changes enabled", || {
+        web(
+            app,
+            "document.querySelector('button.changes')?.disabled === false",
+        )
+    });
+    assert!(web(
+        app,
+        "(() => {document.querySelector('button.changes').click();return true})()"
+    ));
+    until("run checks", || {
+        web(
+            app,
+            r#"(() => {
+        const button=Array.from(document.querySelectorAll('.reviewActions button')).find(b=>b.textContent.includes('Run checks'));
+        if(!button || button.disabled) return false;
+        button.click();return true;
+    })()"#,
+        )
+    });
+    until("local check disabled before approval", || {
+        web(app,"!!document.querySelector('dialog .engineering textarea') && document.querySelector('dialog .engineering button.primary')?.disabled===true")
+    });
+    assert!(web(
+        app,
+        r#"(() => {
+        const el=document.querySelector('dialog .engineering textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el,'grep -q "review this change" retry.txt && test ! -e .git');
+        el.dispatchEvent(new Event('input',{bubbles:true}));
+        return true;
+    })()"#
+    ));
+    assert!(web(app,"(() => {document.querySelector('dialog .engineering input[type=checkbox]').click();return true})()"));
+    until("approved command", || {
+        web(
+            app,
+            "document.querySelector('dialog .engineering button.primary')?.disabled===false",
+        )
+    });
+    assert!(web(app,"(() => {document.querySelector('dialog .engineering button.primary').click();return true})()"));
+    until("local receipt in WebKit", || {
+        !state.busy()
+            && web(
+                app,
+                "document.body.textContent.includes('Local checks · Passed')",
+            )
+    });
+    assert!(!state.task(id).unwrap().has_thread);
+    println!(
+        "PASS: native single-use check approval, disposable merge and receipt without a provider"
     );
     let key = start("activity");
     draft(app.state(), id.clone(), "unsent draft".into()).unwrap();
@@ -253,7 +305,7 @@ fn exercise(app: &AppHandle) {
     println!("PASS: pending approval and draft survived window destruction, tray reopen and one WebKit response");
     launch("steer");
     until("steering composer", || {
-        web(app, "!!document.querySelector('.steerAction')")
+        web(app, "!!document.querySelector('.steerAction') && document.querySelector('.liveAnswer')?.textContent === 'Live progress'")
     });
     assert!(web(
         app,

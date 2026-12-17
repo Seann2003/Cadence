@@ -107,7 +107,7 @@ def probe(binary, server, home, mode, resume=None):
     sid = resume or str(uuid.uuid4())
     cmd = ["/usr/bin/sandbox-exec", "-p", sandbox(server.server_port, home), str(binary), "-p",
            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-           "--replay-user-messages", "--disable-slash-commands", "--safe-mode", "--restricted", "--no-chrome",
+           "--replay-user-messages", "--include-partial-messages", "--disable-slash-commands", "--safe-mode", "--restricted", "--no-chrome",
            "--strict-mcp-config", "--settings",
            json.dumps(dict(permissions=dict(ask=["Edit", "Write"]), disableAllHooks=True)),
            "--tools", ",".join(tools)]
@@ -135,6 +135,7 @@ def probe(binary, server, home, mode, resume=None):
     try:
         send(dict(type="control_request", request_id="hello", request=dict(subtype="initialize")))
         hello = ready = asked = False
+        partial = ""
         while True:
             msg = q.get(timeout=15)
             check(msg, "Unexpected EOF")
@@ -166,7 +167,12 @@ def probe(binary, server, home, mode, resume=None):
                             else dict(behavior="allow", updatedInput=req["input"]))
                 send(dict(type="control_response", response=dict(
                     subtype="success", request_id=msg["request_id"], response=decision)))
+            elif msg["type"] == "stream_event" and msg.get("session_id") == sid:
+                delta = msg["event"].get("delta", {})
+                if delta.get("type") == "text_delta":
+                    partial += delta["text"]
             elif msg["type"] == "result":
+                check(partial == "hello", "Missing or unexpected streamed text")
                 check(ready and asked == supervised and msg["subtype"] == "success"
                       and not msg["is_error"] and msg["result"] == "hello", "Bad result")
                 check(msg["usage"]["input_tokens"] == (14 if supervised else 7),

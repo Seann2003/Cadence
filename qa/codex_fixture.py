@@ -78,6 +78,9 @@ if goal == "accept" or opts.get("model"):
 send(id=4,result={"turn": {"id":"turn"}})
 base = {"threadId":thread,"turnId":"turn"}
 if goal in ("steer", "reject"):
+    for target, tid in [("child", "turn"), (thread, "stale"), (thread, "turn")]:
+        text = "Live progress " if target == thread and tid == "turn" else "private "
+        send(method="item/agentMessage/delta", params=dict(threadId=target, turnId=tid, delta=text))
     steer = json.loads(input())
     assert steer["method"] == "turn/steer"
     assert steer["params"]["threadId"] == thread and steer["params"]["expectedTurnId"] == "turn"

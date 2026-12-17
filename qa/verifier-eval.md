@@ -1,12 +1,19 @@
 # Independent review evaluation
 
-Three Python tasks each have two candidates differing by one line. The offline
+Ten Python tasks each have two candidates differing by one line. The offline
 exercises in [verifier_cases.py](verifier_cases.py) establish which candidate
 fails. Run them without contacting a provider.
 
 ```sh
 cargo test --manifest-path src-tauri/Cargo.toml --release --bin cadence verifier_qa::exercise_matched_candidates
 ```
+
+The first six candidates preserve the original pilot. Cases 7–20 add paired
+checks for target drift, empty GitHub pages, late acknowledgments, package
+scope, cancellation, duplicate payments and empty test runs. The faulty cases
+are 1, 5, 6, 8, 10, 11, 13, 14, 16 and 19. The remaining ten are clean
+controls. Only the task description and frozen patch reach the reviewer.
+Keep the newer pairs separate when comparing with the historical baseline.
 
 ## Baseline 1 · December 17, 2026
 
@@ -54,14 +61,17 @@ when the remaining run is cut short.
 
 ## Repeating the live evaluation
 
-This command uses the signed-in Codex account and **can incur charges**.
-Run only when six new review turns are intended. The CLI must pass Cadence’s
+These commands use the selected signed-in account and **can incur charges**.
+Choose one count and one provider. Omitting the provider selects Codex.
+The short run preserves the original six inputs. The full run uses twenty.
+Codex uses gpt-6-luna at low effort and Claude uses Haiku at default effort. The CLI must pass Cadence’s
 binary verification and model checks. The test runs sequentially with a
 90-second timeout per review. It stops starting turns after 100,000 reported
-tokens across the evaluation. A turn in progress can exceed that threshold.
+tokens for six cases or 350,000 for twenty. A turn in progress can exceed that threshold.
 
 ```sh
-CADENCE_LIVE_REVIEWS=6 cargo test --manifest-path src-tauri/Cargo.toml --release --bin cadence verifier_qa::independent_reviews -- --ignored --exact --nocapture
+CADENCE_REVIEW_PROVIDER=codex CADENCE_LIVE_REVIEWS=6 cargo test --manifest-path src-tauri/Cargo.toml --release --bin cadence verifier_qa::independent_reviews -- --ignored --exact --nocapture
+CADENCE_REVIEW_PROVIDER=claude CADENCE_LIVE_REVIEWS=20 cargo test --manifest-path src-tauri/Cargo.toml --release --bin cadence verifier_qa::independent_reviews -- --ignored --exact --nocapture
 ```
 
 For a partial run, set `CADENCE_REVIEW_RESUME` to `first_case:reported_tokens`
@@ -73,3 +83,19 @@ The test checks delivery and separation. Read and score the responses for
 quality. Preserve the first baseline when adding later runs. The synthetic
 patches have no original builder sessions, so this evaluation cannot establish
 whether independent review outperforms self-review.
+
+## Comparing the workflow
+
+For a builder trial, freeze the task, starting commit and hidden checks. Pair Quick
+with Build on fresh tasks for the same provider, model, effort, permissions and
+budget. Alternate order. Record first-pass results before offering one repair,
+then rerun the identical check on the new patch. Track false positives, timeouts,
+failed attempts, manual interventions, total reported tokens and elapsed time
+to a verified result. Keep missing usage unknown. Repeat critical cases three
+times per provider. This paid trial is separate from the offline candidate tests.
+
+Reproduce the local task reader benchmark with
+`cargo test --manifest-path src-tauri/Cargo.toml --release --bin cadence task_list_latency -- --ignored --nocapture`.
+It seeds 1,000 tasks and 10,000 messages in a disposable database, compares the
+full ordered results, warms both paths five times and times 30 alternating
+samples per method. It measures SQLite reads and row decoding only.

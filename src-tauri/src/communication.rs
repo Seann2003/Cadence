@@ -232,8 +232,9 @@ pub fn interrupted(db: &Db, id: &str) -> Result<()> {
 
 impl Session<'_> {
     pub fn builder_ready(&self) -> Result<()> {
-        if !self.review {
-            if let Some(run) = self.live.lock().unwrap().get_mut(self.id) {
+        if let Some(run) = self.live.lock().unwrap().get_mut(self.id) {
+            run.progress.ready();
+            if !self.review {
                 run.steer_key = Some(Uuid::new_v4().to_string());
             }
         }
@@ -316,14 +317,7 @@ mod tests {
         assert!(peer(&db, &a, "c").is_err());
         assert!(peer(&db, &a, "a").is_err());
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let mut live = HashMap::from([(
-            "b".into(),
-            Live {
-                tx,
-                requests: vec![],
-                steer_key: None,
-            },
-        )]);
+        let mut live = HashMap::from([("b".into(), Live::new(tx))]);
         db.status("b", "Running").unwrap();
         let b = db.task("b").unwrap();
         assert!(receiver(&db, &live, &b, None).is_err());
@@ -415,14 +409,7 @@ mod tests {
                 db.0.execute("UPDATE tasks SET provider=id WHERE id=?", [id])
                     .unwrap();
                 let (tx, rx) = mpsc::unbounded_channel();
-                live.insert(
-                    id.into(),
-                    Live {
-                        tx,
-                        requests: vec![],
-                        steer_key: None,
-                    },
-                );
+                live.insert(id.into(), Live::new(tx));
                 rx
             };
             let codex = setup("codex");
@@ -445,7 +432,12 @@ mod tests {
             let claude_session = session("claude");
             let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qa/codex_fixture.py");
             let control = async {
-                while !live.lock().unwrap().values().all(|r| r.steer_key.is_some()) {
+                while !live
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .all(|r| r.steer_key.is_some() && r.progress.preview == "Live progress")
+                {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 let live = live.lock().unwrap();
@@ -491,6 +483,11 @@ mod tests {
             .unwrap();
             assert_eq!(a.unwrap(), "Finished");
             assert_eq!(b.unwrap(), "Finished");
+            assert!(live
+                .lock()
+                .unwrap()
+                .values()
+                .all(|r| r.progress.preview.is_empty()));
             let db = db.lock().unwrap();
             let status = if target == "codex" {
                 "rejected"
@@ -504,6 +501,7 @@ mod tests {
                 (source, "incoming", "local"),
             ] {
                 let rows = db.messages(id, None).unwrap();
+                assert!(!rows.iter().any(|r| r.body.contains("Live progress")));
                 assert_eq!(
                     rows.iter()
                         .filter(|r| r.role == role && r.delivery.as_deref() == Some(delivery))

@@ -172,6 +172,8 @@ impl Db {
         }
         tx.execute_batch(
             "UPDATE messages SET delivery='unconfirmed' WHERE delivery='sending';
+            UPDATE settings SET value=json_set(value,'$.status','Interrupted')
+              WHERE key GLOB 'check:*' AND json_extract(value,'$.status')='Pending';
             CREATE TEMP TABLE current_account(id INTEGER PRIMARY KEY, owner TEXT NOT NULL,resets INTEGER);
             CREATE INDEX IF NOT EXISTS runs_by_task ON runs(task);
             CREATE TEMP VIEW occupied_slots AS SELECT repo,status FROM tasks
@@ -273,18 +275,49 @@ impl Db {
         )?;
         Ok(())
     }
-    pub fn task(&self, id: &str) -> Sql<Task> {
-        self.0.query_row("SELECT id,tasks.repo,base,title,status,budget,tokens,warned,draft,thread,
+    const TASK_COLUMNS:&'static str="SELECT id,tasks.repo,base,title,status,budget,tokens,warned,draft,thread,
             provider,mode_override,coalesce(mode_override,mode,'supervised'),setup_pending,
             cleaned_source IS NOT NULL,(SELECT max(id) FROM messages WHERE task=tasks.id),thread IS NOT NULL OR source_session IS NOT NULL,local,model,effort,fast,unread,source_session,aa.revision,coalesce(aa.agents,0),
             CASE WHEN status='Detached' THEN (SELECT action FROM runs WHERE task=tasks.id ORDER BY rowid DESC LIMIT 1) END
-            FROM tasks LEFT JOIN project_settings USING(repo) LEFT JOIN agent_activity aa ON aa.task=tasks.id WHERE id=?", [id], |r| Ok(Task {
-            id:r.get(0)?,repo:r.get(1)?,base:r.get(2)?,title:r.get(3)?,status:r.get(4)?,
-            budget:r.get(5)?,tokens:r.get(6)?,warned:r.get(7)?,draft:r.get(8)?,thread:r.get(9)?,
-            provider:r.get(10)?,mode_override:r.get(11)?,mode:r.get(12)?,setup_pending:r.get(13)?,
-            cleaned:r.get(14)?,last_message_id:r.get(15)?,has_thread:r.get(16)?,local:r.get(17)?,model:r.get(18)?,effort:r.get(19)?,fast:r.get(20)?,
-            unread:r.get(21)?,source_session:r.get(22)?,agent_revision:r.get(23)?,agent_count:r.get(24)?,detached_run:r.get(25)?,branch:(!r.get::<_,bool>(17)?).then(||crate::workspace::branch(id))
-        }))
+            FROM tasks LEFT JOIN project_settings USING(repo) LEFT JOIN agent_activity aa ON aa.task=tasks.id";
+    fn task_row(r: &rusqlite::Row<'_>) -> Sql<Task> {
+        let id: String = r.get(0)?;
+        Ok(Task {
+            repo: r.get(1)?,
+            base: r.get(2)?,
+            title: r.get(3)?,
+            status: r.get(4)?,
+            budget: r.get(5)?,
+            tokens: r.get(6)?,
+            warned: r.get(7)?,
+            draft: r.get(8)?,
+            thread: r.get(9)?,
+            provider: r.get(10)?,
+            mode_override: r.get(11)?,
+            mode: r.get(12)?,
+            setup_pending: r.get(13)?,
+            cleaned: r.get(14)?,
+            last_message_id: r.get(15)?,
+            has_thread: r.get(16)?,
+            local: r.get(17)?,
+            model: r.get(18)?,
+            effort: r.get(19)?,
+            fast: r.get(20)?,
+            unread: r.get(21)?,
+            source_session: r.get(22)?,
+            agent_revision: r.get(23)?,
+            agent_count: r.get(24)?,
+            detached_run: r.get(25)?,
+            branch: (!r.get::<_, bool>(17)?).then(|| crate::workspace::branch(&id)),
+            id,
+        })
+    }
+    pub fn task(&self, id: &str) -> Sql<Task> {
+        self.0.query_row(
+            &format!("{} WHERE tasks.id=?", Self::TASK_COLUMNS),
+            [id],
+            Self::task_row,
+        )
     }
     pub fn local_stamp(&self, repo: &str) -> Sql<Option<String>> {
         self.0
@@ -296,8 +329,10 @@ impl Db {
             .optional()
     }
     pub fn for_list(&self) -> Sql<Vec<Task>> {
-        let mut stmt = self.0.prepare("SELECT id FROM tasks ORDER BY rowid DESC")?;
-        let rows = stmt.query_map([], |r| self.task(&r.get::<_, String>(0)?))?;
+        let mut stmt = self
+            .0
+            .prepare(&format!("{} ORDER BY tasks.rowid DESC", Self::TASK_COLUMNS))?;
+        let rows = stmt.query_map([], Self::task_row)?;
         rows.collect()
     }
     pub fn mark_read(&self, id: &str, latest: i64) -> Sql<()> {
@@ -340,7 +375,7 @@ impl Db {
     }
     #[cfg(test)]
     pub fn queue(&mut self, id: &str, action: &str, prompt: &str, review: bool) -> Result<bool> {
-        self.enqueue(id, action, prompt, review, None)
+        self.enqueue(id, action, prompt, review, None, None)
     }
     pub fn enqueue(
         &mut self,
@@ -349,45 +384,65 @@ impl Db {
         prompt: &str,
         review: bool,
         receiver: Option<&str>,
+        operation: Option<&crate::workflow::Operation>,
     ) -> Result<bool> {
-        crate::meter::admit(self, id)?;
-        let run = || -> Sql<bool> {
-            let tx = self.0.unchecked_transaction()?;
-            if tx
-                .query_row("SELECT 1 FROM runs WHERE action=?", [action], |r| {
-                    r.get::<_, i32>(0)
-                })
-                .optional()?
-                .is_some()
-            {
-                return Ok(false);
-            }
-            // Direct edits share files. Reserve the directory for this task, including
-            // queued and detached sessions and nested local folders.
-            if tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks a JOIN tasks b ON b.local=1 AND a.id<>b.id
-                WHERE a.id=? AND a.local=1 AND b.status IN ('Queued','Starting','Running','Approval','Stopping','Detached','Check workspace')
-                AND (instr(a.repo||'/',b.repo||'/')=1 OR instr(b.repo||'/',a.repo||'/')=1))",[id],|r|r.get::<_,bool>(0))? {
-                return Err(rusqlite::Error::InvalidQuery);
-            }
-            let n=tx.execute("UPDATE tasks SET status='Queued',running_provider=?,review_key=NULL,draft=CASE WHEN ? THEN draft ELSE '' END WHERE id=? AND status IN ('Ready','Finished','Failed','Stopped','Interrupted') AND (budget=0 OR COALESCE(tokens,0)<budget)",params![receiver,review,id])?;
-            if n == 0 {
-                return Err(rusqlite::Error::QueryReturnedNoRows);
-            }
-            tx.execute("DELETE FROM agent_activity WHERE task=?", [id])?;
-            tx.execute("INSERT INTO runs VALUES(?,?)", params![action, id])?;
-            self.msg(id, if review { "receipt" } else { "user" }, prompt)?;
-            tx.commit()?;
-            Ok(true)
-        };
-        run().map_err(|e| {
-            if matches!(e, rusqlite::Error::InvalidQuery) {
-                "Another task is using this local folder. Finish or stop it first.".into()
-            } else if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
-                "This task is busy, blocked or has reached its token limit.".into()
+        let checking = matches!(operation, Some(crate::workflow::Operation::Check { .. }));
+        if !checking {
+            crate::meter::admit(self, id)?;
+        }
+        let tx = self.0.unchecked_transaction().map_err(crate::err)?;
+        let duplicate: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE action=?)",
+                [action],
+                |r| r.get(0),
+            )
+            .map_err(crate::err)?;
+        if duplicate {
+            return Ok(false);
+        }
+        // Direct edits share files. Reserve nested local folders too.
+        if tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks a JOIN tasks b ON b.local=1 AND a.id<>b.id
+            WHERE a.id=? AND a.local=1 AND b.status IN ('Queued','Starting','Running','Approval','Stopping','Detached','Check workspace')
+            AND (instr(a.repo||'/',b.repo||'/')=1 OR instr(b.repo||'/',a.repo||'/')=1))",[id],|r|r.get::<_,bool>(0)).map_err(crate::err)? {
+            return Err("Another task is using this local folder. Finish or stop it first.".into())
+        }
+        let n = tx
+            .execute(
+                "UPDATE tasks SET status='Queued',running_provider=?1,
+                review_key=CASE WHEN ?2 THEN review_key ELSE NULL END,
+                draft=CASE WHEN ?3 THEN draft ELSE '' END
+            WHERE id=?4 AND status IN ('Ready','Finished','Failed','Stopped','Interrupted')
+            AND (?2 OR budget=0 OR COALESCE(tokens,0)<budget)",
+                params![receiver, checking, review || operation.is_some(), id],
+            )
+            .map_err(crate::err)?;
+        if n == 0 {
+            return Err("This task is busy, blocked or has reached its token limit.".into());
+        }
+        if let Some(op) = operation {
+            crate::workflow::reserve(self, id, op, action)?
+        }
+        if !checking {
+            tx.execute("DELETE FROM agent_activity WHERE task=?", [id])
+                .map_err(crate::err)?;
+        }
+        tx.execute("INSERT INTO runs VALUES(?,?)", params![action, id])
+            .map_err(crate::err)?;
+        self.msg(
+            id,
+            if review || checking {
+                "receipt"
+            } else if operation.is_some() {
+                "repair"
             } else {
-                e.to_string()
-            }
-        })
+                "user"
+            },
+            prompt,
+        )
+        .map_err(crate::err)?;
+        tx.commit().map_err(crate::err)?;
+        Ok(true)
     }
 }
 
@@ -527,5 +582,65 @@ mod tests {
         db.0.execute_batch("PRAGMA user_version=9").unwrap();
         drop(db);
         assert!(Db::open(&path).is_err());
+    }
+
+    #[test]
+    #[ignore = "Synthetic list benchmark. Run in release with --nocapture."]
+    fn task_list_latency() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Db::open(&temp.path().join("tasks.sqlite")).unwrap();
+        let tx = db.0.unchecked_transaction().unwrap();
+        tx.execute("INSERT INTO projects VALUES('repo')", [])
+            .unwrap();
+        for i in 0..1000 {
+            let id = format!("00000000-0000-4000-8000-{i:012}");
+            db.prepare(&id, "repo", "base", &id, 50_000).unwrap();
+            tx.execute("INSERT INTO runs VALUES(?1,?1)", [&id]).unwrap();
+            tx.execute(
+                "UPDATE tasks SET status=?,provider=?,draft=? WHERE id=?",
+                params![
+                    if i % 31 == 0 { "Detached" } else { "Finished" },
+                    if i % 2 == 0 { "codex" } else { "claude" },
+                    "d".repeat(200),
+                    id
+                ],
+            )
+            .unwrap();
+            for _ in 0..10 {
+                db.msg(&id, "assistant", "Synthetic implementation update")
+                    .unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        let old = || {
+            let mut query =
+                db.0.prepare("SELECT id FROM tasks ORDER BY rowid DESC")
+                    .unwrap();
+            let ids = query.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            ids.map(|id| db.task(&id.unwrap()).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let batch = || db.for_list().unwrap();
+        assert_eq!(format!("{:?}", old()), format!("{:?}", batch()));
+        let mut samples = [vec![], vec![]];
+        for i in 0..35 {
+            for k in [i % 2, 1 - i % 2] {
+                let start = std::time::Instant::now();
+                let list = if k == 0 { old() } else { batch() };
+                let ms = start.elapsed().as_secs_f64() * 1000.;
+                assert_eq!(std::hint::black_box(list).len(), 1000);
+                if i >= 5 {
+                    samples[k].push(ms)
+                }
+            }
+        }
+        for (name, mut v) in ["lookup loop", "batch"].into_iter().zip(samples) {
+            v.sort_by(f64::total_cmp);
+            println!(
+                "{name} p50={:.3} ms p95={:.3} ms",
+                (v[14] + v[15]) / 2.,
+                v[28]
+            );
+        }
     }
 }

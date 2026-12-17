@@ -193,6 +193,7 @@ async fn delegated_turn() -> Result<()> {
         prompt.into(),
         None,
         Some(RunOptions {
+            operation: None,
             setup_only: false,
             agent_limits: Some(agents::Limits {
                 helpers: 1,

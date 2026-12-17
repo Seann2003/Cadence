@@ -179,6 +179,30 @@ const { chromium } = require("playwright"),
             case "set_concurrency":
               state.concurrency = body.limit;
               return;
+            case "project_guide":
+              if (body.guide) window.guide = body.guide;
+              return {
+                guide: window.guide ?? { notes: "", recipe: "" },
+                packages: ["apps/web/package.json", "api/go.mod"],
+              };
+            case "task_evidence":
+              return {
+                goal: window.sent,
+                last: window.check,
+                timing: [
+                  {
+                    id: "a",
+                    kind: "Codex",
+                    status: "Finished",
+                    elapsed: {
+                      queue_ms: 4,
+                      ready_ms: 15,
+                      first_ms: 90,
+                      total_ms: 321,
+                    },
+                  },
+                ],
+              };
             case "changes":
               return {
                 key: "f".repeat(64),
@@ -535,10 +559,29 @@ const { chromium } = require("playwright"),
               };
             }
             case "run_task":
+              if (body.operation?.kind === "check") {
+                window.check = {
+                  ...body.operation,
+                  ticket: "run1",
+                  detail: "Unexpected duplicate",
+                  elapsed_ms: 15,
+                  status: "Failed",
+                };
+                t.status = "Failed";
+                return;
+              }
+              if (body.operation?.kind === "repair") {
+                window.repair = body;
+                window.check.repair = body.action;
+                t.status = "Finished";
+                return;
+              }
               if (body.reviewer) {
                 window.review = body;
                 return;
               }
+              window.sent = body.prompt;
+              state.previews = { [t.id]: "Streaming answer" };
               window.allowedAgents = body.allowAgents;
               window.agentLimits = body.agentLimits;
               t.agent_count = 3;
@@ -831,6 +874,14 @@ const { chromium } = require("playwright"),
     );
     await p.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
+    await click("Project guide");
+    await dialog
+      .getByLabel("Project notes")
+      .fill("[apps/web] web only\n[api] api only");
+    await dialog.getByLabel("Local check command").fill("npm test");
+    await click("Save project guide");
+    const mode = p.getByLabel("Engineering mode");
+    await mode.selectOption("Quick");
     await p.fill("textarea", "Please check local indexes.");
     await p.keyboard.press("Enter");
     const codexHelpers = dialog.getByLabel(
@@ -842,7 +893,36 @@ const { chromium } = require("playwright"),
     await click("Send to Codex");
     assert.equal(await dialog.isVisible(), true);
     await codexHelpers.uncheck();
+    assert.equal(
+      await dialog.getByLabel("Prompt to send").inputValue(),
+      "Please check local indexes.",
+    );
+    await p.keyboard.press("Escape");
+    await mode.selectOption("Thorough");
+    await p.focus(".composer textarea");
+    await p.keyboard.press("Enter");
+    await dialog.getByText("Edit criteria and project context").click();
+    await dialog
+      .getByLabel("Package context")
+      .selectOption("apps/web/package.json");
+    await dialog
+      .getByRole("textbox", { name: "Done when" })
+      .fill("No duplicates after retry.");
+    const preview = dialog.getByLabel("Prompt to send");
+    assert.match(await preview.inputValue(), /web only/);
+    assert.doesNotMatch(await preview.inputValue(), /api only/);
+    await preview.fill((await preview.inputValue()) + " Edited.");
+    assert.ok(
+      await dialog.getByRole("textbox", { name: "Done when" }).isDisabled(),
+    );
+    await dialog.getByText("Edit criteria and project context").click();
+    await shot("brief");
     await click("Send to Codex");
+    await p.getByText("Streaming answer").waitFor();
+    assert.match(
+      await p.evaluate(() => window.sent),
+      /No duplicates after retry.[\s\S]*Edited.$/,
+    );
     await p.waitForSelector(".request");
     await p.locator(".request").getByText("Ada").waitFor();
     await shot("approval");
@@ -866,6 +946,10 @@ const { chromium } = require("playwright"),
     await report.waitFor({ state: "hidden" });
     assert.ok(await agents.evaluate((el) => el === document.activeElement));
     await click("Allow once");
+    await p.getByRole("button", { name: "Usage overview" }).click();
+    await p.getByRole("button", { name: /Task tokens/ }).click();
+    await dialog.getByText("90 ms", { exact: true }).waitFor();
+    await p.keyboard.press("Escape");
     await click("Review changes");
     await p.evaluate(() => document.fonts.ready);
     assert.ok(
@@ -883,6 +967,37 @@ const { chromium } = require("playwright"),
       "14px",
     );
     await shot("review");
+    await click("Run checks");
+    assert.equal(
+      await dialog.getByLabel("Check command").inputValue(),
+      "npm test",
+    );
+    const runChecks = dialog.getByRole("button", {
+      name: "Run approved checks",
+    });
+    assert.ok(await runChecks.isDisabled());
+    await dialog.getByLabel(/Approve this command/).check();
+    await dialog.getByLabel("Check command").fill("npm run validate");
+    assert.ok(await runChecks.isDisabled());
+    await dialog.getByLabel(/Approve this command/).check();
+    await shot("run-checks");
+    await runChecks.click();
+    await click("Review changes");
+    await p.locator(".checkReport summary").click();
+    await click("Fix failed checks");
+    assert.match(await preview.inputValue(), /Unexpected duplicate/);
+    await click("Send to Codex");
+    await p.waitForFunction(() => window.repair?.operation.ticket === "run1");
+    await click("Review changes");
+    await p.locator(".checkReport summary").click();
+    assert.equal(await p.getByText("Fix failed checks").count(), 0);
+    await click("Recheck repair");
+    assert.equal(
+      await dialog.getByLabel("Check command").inputValue(),
+      "npm run validate",
+    );
+    assert.ok(await runChecks.isDisabled());
+    await p.keyboard.press("Escape");
     await click("Ask reviewer");
     await click("Send patch for review");
     await p.waitForFunction(
@@ -1001,7 +1116,7 @@ const { chromium } = require("playwright"),
       "Example",
     );
     await click("Choose folder & clone");
-    await p.waitForSelector("select");
+    await p.waitForSelector("select[name=project]");
     assert.equal(
       await p.locator("select[name=project]").inputValue(),
       "/tmp/Example",
@@ -1009,7 +1124,7 @@ const { chromium } = require("playwright"),
     await p.keyboard.press("Escape");
     await click("Switch project");
     await shot("switch");
-    await p.getByRole("combobox").fill("atlas");
+    await dialog.getByRole("combobox").fill("atlas");
     await p.keyboard.press("Enter");
     await p.waitForSelector("textarea");
     await p.keyboard.press("Meta+1");
@@ -1079,6 +1194,7 @@ const { chromium } = require("playwright"),
     await dialog.getByText("Fix retries").waitFor();
     await shot("github-small");
     await p.keyboard.press("Escape");
+    await mode.selectOption("Debug");
     await p.getByLabel("Message Claude").fill("Check settings");
     await p.keyboard.press("Enter");
     await p.getByText("npm test", { exact: true }).waitFor();
@@ -1086,6 +1202,7 @@ const { chromium } = require("playwright"),
       name: /Allow Claude subagents/,
     });
     assert.equal(await delegation.isChecked(), false);
+    assert.match(await preview.inputValue(), /Reproduce before editing/);
     await delegation.check();
     await dialog.getByLabel("Max helpers").fill("3");
     await dialog.getByLabel("Turn token limit").fill("60000");
@@ -1118,6 +1235,10 @@ const { chromium } = require("playwright"),
     await p.locator("input[name=title]").fill("Summarize notes");
     await click("Create task");
     await p.getByText("Ready in Notes").waitFor();
+    await click("Project guide");
+    await dialog.getByLabel("Project notes").waitFor();
+    assert.equal(await dialog.getByLabel("Local check command").count(), 0);
+    await p.keyboard.press("Escape");
     await p.evaluate(() => window.detach());
     await click("Force stop");
     await action("Cancel");

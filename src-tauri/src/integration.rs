@@ -19,7 +19,7 @@ pub struct Preview {
     pub reviewed: bool,
     source: String,
     candidate: String,
-    result: String,
+    pub(crate) result: String,
 }
 
 pub(crate) fn target_branch(root: &Path) -> Result<String> {

@@ -56,6 +56,7 @@ export type Policy = {
   cross_review: boolean;
 };
 export type Snapshot = {
+  previews?: Record<string, string>;
   sending?: Record<string, number>;
   steering?: Record<string, string>;
   links?: [string, string][];
