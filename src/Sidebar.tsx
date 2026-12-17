@@ -1,8 +1,7 @@
+import { providerIcon } from "./ProviderIcon";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   IconAlertTriangle,
-  IconBrandClaude,
-  IconBrandOpenai,
   IconChevronDown,
   IconChevronRight,
   IconCircleCheck,
@@ -39,7 +38,8 @@ function StatusIcon({ tone, label }: { tone: string; label: string }) {
     return <IconLoader2 className="blue spin" aria-hidden />;
   if (tone === "amber" || tone === "red")
     return <IconAlertTriangle className={tone} aria-hidden />;
-  if (tone === "green") return <IconCircleCheck className="green" aria-hidden />;
+  if (tone === "green")
+    return <IconCircleCheck className="green" aria-hidden />;
   return null;
 }
 
@@ -54,7 +54,7 @@ export function SessionRow({
   const status = task
     ? chatStatus(task)
     : { label: "CLI history", tone: "muted" };
-  const Brand = row.provider === "claude" ? IconBrandClaude : IconBrandOpenai;
+  const Brand = providerIcon(row.provider);
   const project = folder(row.repo) || row.repo;
   return (
     <div className="sessionWrap">
@@ -73,7 +73,7 @@ export function SessionRow({
         onClick={() => choose(row)}
       >
         <Brand
-          className={row.provider === "claude" ? "claudeMark" : "codexMark"}
+          className={row.provider + "Mark"}
           aria-label={providerName(row.provider)}
           role="img"
         />
@@ -219,7 +219,9 @@ export function TaskList({
                 ))}
                 {!rows.length && (
                   <p className="emptySection">
-                    {group ? "Move chats here from their row menu." : "No chats yet."}
+                    {group
+                      ? "Move chats here from their row menu."
+                      : "No chats yet."}
                   </p>
                 )}
                 {more > 0 && (

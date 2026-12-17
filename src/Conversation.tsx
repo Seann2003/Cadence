@@ -1,8 +1,8 @@
+import { ProviderIcon } from "./ProviderIcon";
+import { providerName } from "./model";
 import { memo, useState } from "react";
 import Markdown from "react-markdown";
 import {
-  IconBrandClaude,
-  IconBrandOpenai,
   IconChevronRight,
   IconTerminal2,
   IconMessages,
@@ -148,13 +148,15 @@ export const Conversation = memo(function Conversation({
         </p>
       );
     const claude = m.role === "claude" || m.role === "claude_reviewer";
+    const sender = m.provider ?? (claude ? "claude" : "codex");
     const review = m.role === "reviewer" || m.role === "claude_reviewer";
     return (
       <section key={m.id}>
-        {entries[index - 1]?.role !== m.role && (
+        {(entries[index - 1]?.role !== m.role ||
+          entries[index - 1]?.provider !== m.provider) && (
           <div className="line agent">
-            {claude ? <IconBrandClaude /> : <IconBrandOpenai />}
-            {claude ? "Claude" : "Codex"}
+            <ProviderIcon provider={sender} />
+            {providerName(sender)}
             {review ? " · Independent review" : ""}
           </div>
         )}

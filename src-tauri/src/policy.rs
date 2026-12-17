@@ -138,7 +138,10 @@ pub fn authorize(db: &Db, t: &Task, expected: &Option<Policy>, setup_only: bool)
             "Project or permissions changed. Review project settings before retrying.".into(),
         );
     }
-    if !setup_only && t.provider == "claude" && !p.is_some_and(|v| v.claude_trusted) {
+    if !setup_only
+        && crate::harness::get(&t.provider)?.needs_grant
+        && !p.is_some_and(|v| v.claude_trusted)
+    {
         return Err("Review Claude access in Project settings before sending.".into());
     }
     Ok(())

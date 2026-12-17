@@ -64,6 +64,7 @@ import {
   type Snapshot,
   type Policy,
   providerName,
+  newProvider,
   NEW_CHAT,
   loadView,
   saveView,
@@ -128,11 +129,8 @@ const initial: Snapshot = {
   checking: false,
   quotas: [],
   resets: null,
-  provider: null,
-  claude: null,
-  claude_error: null,
+  providers: [],
   policies: {},
-  error: null,
   approvals: {},
 };
 const fmt = (n: number | null) => (n === null ? "Unknown" : n.toLocaleString());
@@ -301,18 +299,26 @@ function App() {
   const policy = data.policies?.[project];
   const gitTask = gitProject && task?.local === false;
   const unavailable = !gitProject && task?.local === false;
-  const isClaude = task?.provider === "claude";
+  const harness = data.providers.find((h) => h.id === task?.provider);
   const provider = providerName(task?.provider);
   const processBlocked = ["Check workspace", "Detached"].includes(task?.status);
   const locked = unavailable || processBlocked;
   const [reviewer, setReviewer] = useState("");
   const receiver = reviewer || task?.provider;
-  const receiverReady = receiver === "claude" ? data.claude : data.provider;
-  const receiverNeedsTrust = receiver === "claude" && !policy?.claude_trusted;
-  const needsTrust = isClaude && !policy?.claude_trusted;
+  const recipient = data.providers.find((h) => h.id === receiver);
+  const receiverReady = recipient?.version;
+  const receiverNeedsTrust = recipient?.needsGrant && !policy?.claude_trusted;
+  const needsTrust = harness?.needsGrant && !policy?.claude_trusted;
+  const unsupportedMode = harness && !harness.modes.includes(task.mode);
   const setup =
     gitTask && (task.setup_pending || task.cleaned) && policy?.setup;
-  const providerError = isClaude ? data.claude_error : data.error;
+  const providerError =
+    harness?.error ||
+    (unsupportedMode
+      ? "Use the shield to choose a supported permission mode for " +
+        provider +
+        "."
+      : null);
   const projectSettings = () =>
     perform(async () => {
       setSettings(await invoke<Policy>("project_policy", { repo: project }));
@@ -330,7 +336,8 @@ function App() {
     !data.meters?.[id]?.at_cap &&
     !locked &&
     task.status !== "Preparing" &&
-    !!(isClaude ? data.claude : data.provider);
+    !!harness?.version &&
+    !unsupportedMode;
   const req = id && data.approvals[id]?.[0];
   const attention = data.tasks.filter(needs).length;
   async function scan(enabled?: boolean) {
@@ -363,10 +370,21 @@ function App() {
   };
   useLayoutEffect(() => {
     if (!gitProject && (inWorkspace || modal === "Git & GitHub")) close();
-    if (unavailable && (modal === "Run with " + provider + "?" || modal === "Project guide")) close();
+    if (
+      unavailable &&
+      (modal === "Run with " + provider + "?" || modal === "Project guide")
+    )
+      close();
     if (!gitTask) {
       setPatch(null);
-      if (["Apply locally?", "Ask reviewer?", "Retry setup?", "Run checks"].includes(modal))
+      if (
+        [
+          "Apply locally?",
+          "Ask reviewer?",
+          "Retry setup?",
+          "Run checks",
+        ].includes(modal)
+      )
         close();
     }
   }, [gitProject, gitTask, unavailable, provider, modal]);
@@ -616,8 +634,8 @@ function App() {
     if (empty) return change(path, empty.id);
     const provider =
       task?.provider ??
-      localStorage.getItem(lastAgent) ??
-      (data.provider || !data.claude ? "codex" : "claude");
+      newProvider(data.providers, localStorage.getItem(lastAgent));
+    if (!provider) throw new Error("Agent list is unavailable.");
     const key = await invoke<string>(from ? "github_task" : "create_task", {
       ...(from && {
         root: from.root,
@@ -696,7 +714,7 @@ function App() {
           ? { kind: "repair", key: repair.key, ticket: repair.ticket }
           : undefined,
         action: actionId(),
-        allowAgents: !repair && allowAgents,
+        allowAgents: !!harness?.helpers && !repair && allowAgents,
         agentLimits:
           allowAgents && values
             ? {
@@ -732,7 +750,13 @@ function App() {
     },
     [id],
   );
-  const voice = useVoice(modal || patch ? "" : id, editor, editDraft, fail, busy);
+  const voice = useVoice(
+    modal || patch ? "" : id,
+    editor,
+    editDraft,
+    fail,
+    busy,
+  );
   const appendUpdate = useCallback(
     (value: string) => {
       const text = editor.current?.value ?? "";
@@ -802,7 +826,9 @@ function App() {
       <aside hidden={focusMode}>
         <header data-tauri-drag-region>
           <button
-            className="ic push" title="Agent updates" aria-label="Agent updates"
+            className="ic push"
+            title="Agent updates"
+            aria-label="Agent updates"
             onClick={() => open("Agent updates")}
           >
             <IconDownload />
@@ -938,9 +964,12 @@ function App() {
           }}
         />
         {task && !focusMode && (
-          <button className="progressButton" disabled={unavailable}
-            onClick={() => open("Code progress")}>
-            <IconCode/> Code progress
+          <button
+            className="progressButton"
+            disabled={unavailable}
+            onClick={() => open("Code progress")}
+          >
+            <IconCode /> Code progress
             {active(task) && <small className="push accent">Live</small>}
           </button>
         )}
@@ -1010,7 +1039,7 @@ function App() {
               <button
                 className="summaryButton"
                 title="Summarize what this chat did"
-                disabled={!task.last_message_id}
+                disabled={!task.last_message_id || !harness?.summaries}
                 onClick={() => open("Chat summary")}
               >
                 <IconListDetails />
@@ -1303,7 +1332,7 @@ function App() {
                 {req && (
                   <div className="request alert">
                     <b className="amber">
-                      {isClaude
+                      {harness?.fileApprovals
                         ? "Allow this file change once?"
                         : "Allow this command once?"}
                     </b>
@@ -1316,7 +1345,8 @@ function App() {
                     <p>{req.reason}</p>
                     <p className="small">
                       {req.cwd}
-                      {!isClaude && " · May affect files outside this folder."}
+                      {!harness?.fileApprovals &&
+                        " · May affect files outside this folder."}
                     </p>
                     <div className="actions">
                       {[false, true].map((allow) => (
@@ -1409,6 +1439,7 @@ function App() {
                       <IconPaperclip />
                     </button>
                     <ModelPicker
+                      providers={data.providers}
                       key={id}
                       task={task}
                       disabled={busy || locked || active(task)}
@@ -1416,6 +1447,7 @@ function App() {
                       permissions={() => showPermissions(true)}
                     />
                     <Permissions
+                      harness={harness}
                       task={task}
                       mode={policy?.mode}
                       disabled={
@@ -1465,7 +1497,9 @@ function App() {
                         className="primary roundAction send"
                         key="send"
                         aria-label="Review before sending"
-                        disabled={!canSend || busy || voice.recording || !draft.trim()}
+                        disabled={
+                          !canSend || busy || voice.recording || !draft.trim()
+                        }
                         onClick={send}
                       >
                         <IconArrowUp />
@@ -1484,7 +1518,10 @@ function App() {
                     }}
                   />
                   <button
-                    title={"Open in Terminal · " + (gitTask ? task.branch : task.repo)}
+                    title={
+                      "Open in Terminal · " +
+                      (gitTask ? task.branch : task.repo)
+                    }
                     aria-label="Open in Terminal"
                     disabled={busy || unavailable}
                     onClick={() =>
@@ -1836,14 +1873,16 @@ function App() {
                       label: provider + " · Fresh session",
                     },
                     ...(policy?.cross_review
-                      ? [
-                          {
-                            value: isClaude ? "codex" : "claude",
-                            label:
-                              (isClaude ? "Codex" : "Claude") +
-                              " · Different provider",
-                          },
-                        ]
+                      ? data.providers
+                          .filter(
+                            (h) =>
+                              h.id !== task.provider &&
+                              h.modes.includes("read-only"),
+                          )
+                          .map((h) => ({
+                            value: h.id,
+                            label: h.name + " · Different provider",
+                          }))
                       : []),
                   ]}
                 />
@@ -1864,9 +1903,12 @@ function App() {
                 {receiver !== task.provider ? "separate " : ""}charges.
               </p>
               {receiver === task.provider && modelSummary}
+              {recipient && !recipient.summaries && (
+                <p className="small">{recipient.notice}</p>
+              )}
               {!receiverReady && (
                 <p className="amber">
-                  {receiver === "claude" ? data.claude_error : data.error}
+                  {recipient?.error ?? "Reviewer unavailable."}
                 </p>
               )}
               <label>
@@ -2118,6 +2160,12 @@ function App() {
             <>
               <p>{task.title}</p>
               <Timings timing={evidence.timing} />
+              {!harness?.metered && (
+                <p className="amber">
+                  {provider} does not report usage. Runs are blocked while this
+                  task has a token or spending limit.
+                </p>
+              )}
               <Meter task={task} />
               <p>
                 {fmt(task.tokens)} tokens reported
@@ -2193,13 +2241,13 @@ function App() {
             <>
               <p>
                 Send this update to {provider} in the active task.{" "}
-                {isClaude &&
+                {harness?.needsGrant &&
                   "Claude may use a follow-up turn if the current one finishes first. "}
                 Additional usage may incur charges.
               </p>
               <pre className="command">{pending}</pre>
               <p className={task.mode === "dangerous" ? "red" : ""}>
-                {modeDetails(task.mode, isClaude)}
+                {modeDetails(task.mode, harness)}
               </p>
               {steerKey !== expectedTurn && (
                 <p className="amber">
@@ -2240,6 +2288,9 @@ function App() {
                 {folder(task.repo)}? Your signed-in account may incur charges.
               </p>
               {modelSummary}
+              {harness && !harness.summaries && (
+                <p className="small">{harness.notice}</p>
+              )}
               {data.links?.some(([from]) => from === id) && (
                 <p className="amber">
                   Final reply sharing is on for this task. Manage destinations
@@ -2271,7 +2322,7 @@ function App() {
                   form={promptRef}
                 />
               )}
-              {!repair && (
+              {!repair && harness?.helpers && (
                 <label className="small allowHelpers">
                   <input
                     type="checkbox"
@@ -2281,7 +2332,7 @@ function App() {
                   Allow {provider} subagents for this turn
                 </label>
               )}
-              {!repair && allowAgents && (
+              {!repair && harness?.helpers && allowAgents && (
                 <>
                   <form
                     className="line helperLimits"
@@ -2326,7 +2377,7 @@ function App() {
                 </>
               )}
               <p className={task.mode === "dangerous" ? "red" : ""}>
-                {modeDetails(task.mode, isClaude)}{" "}
+                {modeDetails(task.mode, harness)}{" "}
                 {task.local
                   ? task.mode === "read-only"
                     ? "This task reads the original folder."
@@ -2388,9 +2439,9 @@ function App() {
             <>
               <p>
                 Remove local messages and the draft for <b>{task.title}</b>,
-                then start with a fresh
-                session. Task links are removed. Copies in other conversations,
-                project files, usage and provider history remain.
+                then start with a fresh session. Task links are removed. Copies
+                in other conversations, project files, usage and provider
+                history remain.
               </p>
               <button
                 className="btn red"
@@ -2420,18 +2471,11 @@ function App() {
           {modal === "Provider and privacy" && (
             <>
               <Privacy />
-              <p>
-                {data.error ||
-                  "Codex " +
-                    data.provider +
-                    " · Local exporter check passed for this executable."}
-              </p>
-              <p>
-                {data.claude_error ||
-                  "Claude Code " +
-                    data.claude +
-                    " · Local exporter check passed for this executable."}
-              </p>
+              {data.providers.map((h) => (
+                <p key={h.id}>
+                  {h.error || h.name + " " + h.version + " · " + h.notice}
+                </p>
+              ))}
               <button
                 className="btn"
                 disabled={busy || data.checking}
@@ -2440,18 +2484,22 @@ function App() {
                 <IconRefresh />
                 {data.checking ? "Checking providers…" : "Recheck providers"}
               </button>
-              <button className="btn" disabled={busy} onClick={()=>open("Agent updates")}>
-                <IconDownload/> Agent updates
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={() => open("Agent updates")}
+              >
+                <IconDownload /> Agent updates
               </button>
               <p>
-                Cadence checks installed CLIs at startup. New builds must pass
-                signature and offline privacy checks before use.
+                Cadence checks installed CLIs at startup. Updates require a
+                verified release or a pinned package.
               </p>
               <p>
                 Cadence stores history in local SQLite and sends no analytics.
                 Your selected provider receives your requests and project
-                context. Built-in analytics and OTLP exporters are disabled at
-                launch. Other provider traffic can still occur.
+                context. Privacy controls vary by provider. Other provider
+                traffic can still occur.
               </p>
               <p>
                 Claude offers file tools. Codex restricts network access for

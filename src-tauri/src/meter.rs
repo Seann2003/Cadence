@@ -29,7 +29,7 @@ pub fn clear_context(db: &Connection, id: &str) -> Sql<()> {
     Ok(())
 }
 
-fn context(db: &Connection, id: &str, used: Option<i64>, capacity: &Value) -> Sql<()> {
+pub(crate) fn context(db: &Connection, id: &str, used: Option<i64>, capacity: &Value) -> Sql<()> {
     let capacity = capacity
         .as_i64()
         .filter(|n| *n > 0 && *n <= i32::MAX as i64);
@@ -130,6 +130,15 @@ fn read(row: &rusqlite::Row<'_>) -> Sql<Meter> {
         estimate: known.then_some(total as f64 / 1e12),
         at_cap: limit_cents.is_some_and(|c| total >= i128::from(c) * 10_000_000_000),
     })
+}
+
+pub fn limited(db: &Db, id: &str) -> Result<bool> {
+    db.0.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task_meters WHERE task=? AND limit_cents IS NOT NULL)",
+        [id],
+        |r| r.get(0),
+    )
+    .map_err(err)
 }
 
 pub fn admit(db: &Db, id: &str) -> Result<()> {

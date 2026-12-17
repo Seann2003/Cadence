@@ -1,5 +1,6 @@
 //! Claude Code stream-JSON. The builder owns the only resumable session.
 //! Review receives a fresh UUID, no tools and no persisted conversation.
+use crate::provider::safe_target;
 use crate::{
     err,
     provider::{frame, write, Approval, Input, Session},
@@ -9,11 +10,12 @@ use crate::{
 use rusqlite::params;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::fs;
 use std::{
     collections::{HashMap, HashSet},
-    env, fs,
-    os::unix::fs::MetadataExt,
-    path::{Component, Path, PathBuf},
+    env,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::Mutex,
     time::Duration,
@@ -446,49 +448,6 @@ fn turn_tokens(result: &Value, agents: bool) -> Option<i64> {
             })
         });
     combined.max(lead)
-}
-
-fn safe_target(root: &Path, value: &Value) -> bool {
-    let Some(file) = value["file_path"].as_str() else {
-        return false;
-    };
-    let Ok(relative) = Path::new(file).strip_prefix(root) else {
-        return false;
-    };
-    if relative.as_os_str().is_empty() || file.chars().any(char::is_control) {
-        return false;
-    }
-    let mut path = root.to_owned();
-    for component in relative.components() {
-        let Component::Normal(part) = component else {
-            return false;
-        };
-        let name = part.to_string_lossy().to_lowercase();
-        if matches!(
-            name.as_str(),
-            ".git"
-                | ".claude"
-                | ".codex"
-                | ".ssh"
-                | ".npmrc"
-                | ".netrc"
-                | ".aws"
-                | "id_rsa"
-                | "id_ed25519"
-        ) || name.starts_with(".env")
-            || name.ends_with(".pem")
-            || name.ends_with(".key")
-        {
-            return false;
-        }
-        path.push(part);
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_dir() || (meta.is_file() && meta.nlink() == 1) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            _ => return false,
-        }
-    }
-    true
 }
 
 fn approval(root: &Path, req: &Value) -> Option<Approval> {

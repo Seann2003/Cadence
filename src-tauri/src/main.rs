@@ -7,6 +7,7 @@ mod communication;
 mod dictation;
 mod git_panel;
 mod github;
+mod harness;
 mod inbox;
 mod integration;
 #[cfg(test)]
@@ -57,14 +58,11 @@ type Shared = Arc<Desktop>;
 type Providers = HashMap<&'static str, Result<PathBuf>>;
 
 fn binary(paths: &Providers, provider: &str) -> Result<PathBuf> {
+    let adapter = harness::get(provider)?;
     paths
         .get(provider)
         .cloned()
-        .unwrap_or_else(|| match provider {
-            "codex" => Err("Checking Codex locally…".into()),
-            "claude" => Err("Checking Claude Code locally…".into()),
-            _ => Err("Unknown provider.".into()),
-        })
+        .unwrap_or_else(|| Err(format!("Checking {} locally…", adapter.name)))
 }
 
 struct Desktop {
@@ -99,10 +97,21 @@ impl Desktop {
             #[cfg(not(test))]
             providers: Mutex::default(),
             #[cfg(test)]
-            providers: Mutex::new(Providers::from([
-                ("codex", provider::discover()),
-                ("claude", claude::discover()),
-            ])),
+            providers: Mutex::new(
+                harness::ALL
+                    .iter()
+                    .map(|h| {
+                        (
+                            h.id,
+                            match h.id {
+                                "codex" => provider::discover(),
+                                "claude" => claude::discover(),
+                                _ => Err("Test fixture unavailable.".into()),
+                            },
+                        )
+                    })
+                    .collect(),
+            ),
             live: Mutex::new(HashMap::new()),
             catalog: Mutex::default(),
             slots_changed: Notify::new(),
@@ -188,7 +197,8 @@ fn reopen(app: &AppHandle) {
 // Hashing and offline controls can take seconds. Publish each result separately
 // so an update to one CLI does not delay tasks using the other.
 fn check_providers(app: &AppHandle) {
-    for (name, gate) in [("codex", &provider::GATE), ("claude", &claude::GATE)] {
+    for adapter in harness::ALL {
+        let name = adapter.id;
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             loop {
@@ -198,19 +208,14 @@ fn check_providers(app: &AppHandle) {
                 state.providers.lock().unwrap().remove(name);
                 state.catalog.lock().unwrap().remove(name);
                 refresh(&app);
-                let result = tauri::async_runtime::spawn_blocking(move || match name {
-                    _ if managed.exists() => {
-                        gate.discover(vec![managed], true, "Missing Cadence agent.")
-                    }
-                    "codex" => provider::discover_checked(),
-                    _ => claude::discover_checked(),
-                })
-                .await
-                .unwrap_or_else(|_| Err(format!("Could not check {name}.")));
+                let result =
+                    tauri::async_runtime::spawn_blocking(move || adapter.discover(managed))
+                        .await
+                        .unwrap_or_else(|_| Err(format!("Could not check {name}.")));
                 state.providers.lock().unwrap().insert(name, result);
                 refresh(&app);
                 drop(check);
-                gate.recheck.notified().await;
+                adapter.recheck().notified().await;
             }
         });
     }
@@ -218,11 +223,12 @@ fn check_providers(app: &AppHandle) {
 
 #[tauri::command]
 fn verify_providers(state: State<Shared>) -> Result<()> {
-    if state.providers.lock().unwrap().len() != 2 {
+    if state.providers.lock().unwrap().len() != harness::ALL.len() {
         return Err("A provider check is already running.".into());
     }
-    provider::GATE.recheck.notify_one();
-    claude::GATE.recheck.notify_one();
+    for h in harness::ALL {
+        h.recheck().notify_one();
+    }
     Ok(())
 }
 
@@ -277,15 +283,14 @@ fn snapshot(state: State<Shared>) -> Result<Value> {
         .collect();
     let approvals: HashMap<_, _> = live.iter().map(|(k, v)| (k, &v.requests)).collect();
     let paths = state.providers.lock().unwrap();
-    let codex = binary(&paths, "codex");
-    let claude = binary(&paths, "claude");
+    let providers: Vec<_> = harness::ALL
+        .iter()
+        .map(|h| h.status(binary(&paths, h.id)))
+        .collect();
     Ok(json!({
         "previews":previews,"steering": steering, "links": links, "sending": sending,
         "meters": meters, "git_projects": git_projects, "policies": policies,
-        "claude": claude.as_deref().ok().and_then(claude::version),
-        "claude_error": claude.as_ref().err(),
-        "provider": codex.as_deref().ok().and_then(provider::version),
-        "error": codex.as_ref().err(), "checking": paths.len() != 2,
+        "providers":providers,"checking":paths.len()!=harness::ALL.len(),
         "resets": resets, "quotas": quotas, "selected": selected, "slots": slots,
         "concurrency": concurrency, "tasks": tasks, "projects": projects, "approvals": approvals
     }))
@@ -317,6 +322,14 @@ fn task_mode(
         policy::validate_mode(mode)?;
     }
     let db = state.db.lock().unwrap();
+    if let Some(value) = &mode {
+        if !harness::get(&db.task(&id).map_err(err)?.provider)?
+            .modes
+            .contains(&value.as_str())
+        {
+            return Err("Unsupported permission mode for this provider.".into());
+        }
+    }
     if db.0.execute("UPDATE tasks SET mode_override=? WHERE id=? AND status IN ('Ready','Finished','Stopped','Interrupted','Failed')",params![mode,id]).map_err(err)?!=1{
         return Err("Wait until this task is idle.".into())
     }
@@ -421,13 +434,11 @@ async fn refresh_limits(
     app: AppHandle,
     provider: Option<String>,
 ) -> Result<()> {
-    if provider.as_deref() == Some("claude") {
-        let result = claude::refresh_limits(&state.binary("claude")?, &state.db).await;
-        refresh(&app);
-        return result;
-    }
-    let cli = state.binary("codex")?;
-    let result = provider::refresh_limits(&cli, &state.db).await;
+    let adapter = harness::get(provider.as_deref().unwrap_or(harness::ALL[0].id))?;
+    let quota = adapter
+        .quota
+        .ok_or("Account usage is unavailable for this provider.")?;
+    let result = quota(&state.binary(adapter.id)?, &state.db).await;
     refresh(&app);
     result
 }
@@ -512,9 +523,7 @@ fn prepare_builder(state: &Desktop, task: NewTask, source: Option<&str>) -> Resu
         provider,
         mode,
     } = task;
-    if !matches!(provider.as_str(), "codex" | "claude") {
-        return Err("Unknown provider.".into());
-    }
+    harness::get(&provider)?;
     if mode.as_deref() == Some("dangerous") {
         return Err("Enable dangerous mode explicitly in the task composer.".into());
     }
@@ -798,14 +807,14 @@ fn review_recipient(
     if task.local
         || request.key.len() != 64
         || !request.key.bytes().all(|b| b.is_ascii_hexdigit())
-        || !matches!(request.provider.as_str(), "codex" | "claude")
+        || harness::get(&request.provider).is_err()
     {
         return Err("Invalid review.".into());
     }
     if request.provider != task.provider && !policy.is_some_and(|p| p.cross_review) {
         return Err("Enable cross-provider review in Project settings first.".into());
     }
-    if request.provider == "claude" && !policy.is_some_and(|p| p.claude_trusted) {
+    if harness::get(&request.provider)?.needs_grant && !policy.is_some_and(|p| p.claude_trusted) {
         return Err("Approve Claude access in Project settings first.".into());
     }
     Ok(request.provider.clone())
@@ -873,6 +882,9 @@ fn run_task(
 async fn name_chat(app: AppHandle, id: String, prompt: String) {
     let state = app.state::<Shared>();
     let Ok(task) = state.task(&id) else { return };
+    if !harness::get(&task.provider).is_ok_and(|h| h.summaries) {
+        return;
+    }
     let placeholder = store::redact(&store::chat_title(&prompt));
     let Ok(binary) = state.binary(&task.provider) else {
         return;
@@ -909,6 +921,9 @@ async fn name_chat(app: AppHandle, id: String, prompt: String) {
 #[tauri::command]
 async fn summarize_task(state: State<'_, Shared>, id: String) -> Result<String> {
     let task = state.task(&id)?;
+    if !harness::get(&task.provider)?.summaries {
+        return Err("This provider does not support isolated summaries.".into());
+    }
     let transcript = state
         .db
         .lock()
@@ -970,7 +985,8 @@ fn submit_run(
     let expected = policy::stored(&state.db.lock().unwrap(), &task.repo)?;
     let recipient = review_recipient(&task, reviewer.as_ref(), expected.as_ref())?;
     let review_key = reviewer.map(|r| r.key);
-    let is_claude = recipient == "claude";
+    let adapter = harness::get(&recipient)?;
+    let review_label = format!("Requested a fresh read-only {} review.", adapter.name);
     if let Some(limits) = agent_limits {
         if setup_only || review {
             return Err("Only builder turns can use subagents.".into());
@@ -980,6 +996,12 @@ fn submit_run(
     let binary = state.binary(&recipient);
     if !setup_only && !checking {
         binary.as_ref().map_err(err)?;
+        adapter.validate(
+            &task,
+            review,
+            agent_limits.is_some(),
+            meter::limited(&state.db.lock().unwrap(), &id)?,
+        )?;
     }
     if setup_only
         && (review || !task.setup_pending || expected.as_ref().is_none_or(|p| p.setup.is_empty()))
@@ -1017,11 +1039,7 @@ fn submit_run(
             if checking {
                 "Requested local checks on the reviewed patch."
             } else if review {
-                if is_claude {
-                    "Requested a fresh read-only Claude review."
-                } else {
-                    "Requested a fresh read-only Codex review."
-                }
+                &review_label
             } else if setup_only {
                 "Requested a setup retry."
             } else {
@@ -1068,6 +1086,14 @@ fn submit_run(
                 policy::authorize(&s.db.lock().unwrap(), &authorized, &expected, true)?;
                 return workflow::run(&session, &t, &path, op, &action, &mut rx).await;
             }
+            if !setup_only {
+                adapter.validate(
+                    &t,
+                    review,
+                    agent_limits.is_some(),
+                    meter::limited(&s.db.lock().unwrap(), &id)?,
+                )?;
+            }
             meter::admit(&s.db.lock().unwrap(), &id)?;
             if t.budget > 0 && t.tokens.unwrap_or(0) >= t.budget {
                 return Err("Task token limit reached.".into());
@@ -1112,11 +1138,14 @@ fn submit_run(
             if rx.try_recv().is_ok() {
                 return Ok("Stopped");
             }
-            let result = if is_claude {
-                claude::run(&session, &binary, &cwd, &goal, rx).await
-            } else {
-                session.run(&binary, &cwd, &goal, rx).await
-            };
+            let result = (adapter.run)(harness::Turn {
+                session: &session,
+                binary: &binary,
+                cwd: &cwd,
+                prompt: &goal,
+                input: rx,
+            })
+            .await;
             let pid = session.db(|db| {
                 db.0.query_row("SELECT pid FROM tasks WHERE id=?", [&id], |row| {
                     row.get::<_, Option<u32>>(0)
@@ -1191,10 +1220,8 @@ fn submit_run(
                     "Review"
                 } else if setup_only {
                     "Setup"
-                } else if is_claude {
-                    "Claude"
                 } else {
-                    "Codex"
+                    adapter.name
                 };
                 let result = if exited { status } else { "Check workspace" };
                 if let Err(e) = run.progress.record(&db, &id, &action, kind, result) {

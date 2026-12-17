@@ -119,11 +119,7 @@ fn receiver<'a>(
 }
 
 fn label(t: &Task) -> String {
-    let provider = if t.provider == "claude" {
-        "Claude"
-    } else {
-        "Codex"
-    };
+    let provider = crate::harness::get(&t.provider).map_or("Unknown provider", |h| h.name);
     format!("{provider} · {}", redact(&t.title))
 }
 
@@ -232,9 +228,12 @@ pub fn interrupted(db: &Db, id: &str) -> Result<()> {
 
 impl Session<'_> {
     pub fn builder_ready(&self) -> Result<()> {
+        self.turn_ready(true)
+    }
+    pub fn turn_ready(&self, steering: bool) -> Result<()> {
         if let Some(run) = self.live.lock().unwrap().get_mut(self.id) {
             run.progress.ready();
-            if !self.review {
+            if !self.review && steering {
                 run.steer_key = Some(Uuid::new_v4().to_string());
             }
         }

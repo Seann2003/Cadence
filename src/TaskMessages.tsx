@@ -42,8 +42,7 @@ export function TaskMessages({
   if (!peers.length)
     return (
       <p>
-        Create a second task in this project to exchange updates between Claude
-        and Codex.
+        Create a second task in this project to exchange updates across chats.
       </p>
     );
   const key =

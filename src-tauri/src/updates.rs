@@ -1,7 +1,9 @@
-// Cadence installs only the signed native entry point in its private data
+// Cadence installs verified native binaries and pinned bundles in its private data
 // directory. Never run npm scripts or change the user's shell installation.
 use crate::{
-    claude, err, provider, refresh, scheduling, verification::Gate, Desktop, Result, Shared,
+    err,
+    harness::{get as agent, Install},
+    refresh, scheduling, Desktop, Result, Shared,
 };
 use std::{
     fs,
@@ -11,14 +13,6 @@ use std::{
     process::{Command, Stdio},
 };
 use tauri::{AppHandle, State};
-
-fn agent(name: &str) -> Result<(&'static str, &'static Gate)> {
-    match name {
-        "codex" => Ok(("codex", &provider::GATE)),
-        "claude" => Ok(("claude", &claude::GATE)),
-        _ => Err("Unknown coding agent.".into()),
-    }
-}
 
 pub fn installed(state: &Desktop, name: &str) -> PathBuf {
     state.trees.with_file_name("agents").join(name)
@@ -41,13 +35,16 @@ fn version(value: &str) -> Result<[u32; 3]> {
     Ok(parts)
 }
 
-fn download(url: &str, file: &Path, limit: u64) -> Result<()> {
+pub(crate) fn download(url: &str, file: &Path, limit: u64) -> Result<()> {
     let status = Command::new("/usr/bin/curl")
         .env_clear()
         .args([
             "-q",
             "--fail",
             "--silent",
+            "--location",
+            "--proto-redir",
+            "=https",
             "--proto",
             "=https",
             "--connect-timeout",
@@ -65,17 +62,16 @@ fn download(url: &str, file: &Path, limit: u64) -> Result<()> {
         .map_err(err)?;
     if !status.success() || file.metadata().map_err(err)?.len() > limit {
         return Err(
-            "Could not download the release from npm. Check your connection and retry.".into(),
+            "Could not download the agent release. Check your connection and retry.".into(),
         );
     }
     Ok(())
 }
 
 fn latest(name: &str, dir: &Path) -> Result<String> {
-    let package = if name == "codex" {
-        "@openai/codex"
-    } else {
-        "@anthropic-ai/claude-code"
+    let package = match agent(name)?.install {
+        Install::Native { package, .. } => package,
+        Install::Pinned(pkg) => return Ok(pkg.version.into()),
     };
     let file = dir.join("release.json");
     download(
@@ -92,7 +88,7 @@ fn latest(name: &str, dir: &Path) -> Result<String> {
 
 #[tauri::command]
 pub async fn agent_release(provider: String) -> Result<String> {
-    let (name, _) = agent(&provider)?;
+    let name = agent(&provider)?.id;
     tauri::async_runtime::spawn_blocking(move || {
         let dir = tempfile::tempdir().map_err(err)?;
         latest(name, dir.path())
@@ -103,19 +99,13 @@ pub async fn agent_release(provider: String) -> Result<String> {
 
 fn stage(name: &str, release: &str, dir: &Path) -> Result<PathBuf> {
     version(release)?;
-    let (archive, member) = match name {
-        "codex" => (
-            format!("@openai/codex/-/codex-{release}-darwin-arm64.tgz"),
-            "package/vendor/aarch64-apple-darwin/bin/codex",
-        ),
-        "claude" => (
-            format!(
-                "@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-{release}.tgz"
-            ),
-            "package/claude",
-        ),
-        _ => return Err("Unknown coding agent.".into()),
+    let Install::Native {
+        archive, member, ..
+    } = agent(name)?.install
+    else {
+        return Err("Expected a native agent.".into());
     };
+    let archive = archive(release);
     let bundle = dir.join("release.tgz");
     download(
         &format!("https://registry.npmjs.org/{archive}"),
@@ -181,7 +171,8 @@ pub async fn update_agent(
     if !confirmed {
         return Err("Confirm the agent update first.".into());
     }
-    let (name, gate) = agent(&provider)?;
+    let adapter = agent(&provider)?;
+    let name = adapter.id;
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _update = state
@@ -196,27 +187,44 @@ pub async fn update_agent(
             return Err("Invalid agent folder.".into());
         }
         let dir = tempfile::tempdir_in(root).map_err(err)?;
-        let next = version(&release)?;
-        if let Ok(path) = state.binary(name) {
-            if let Some(v) = gate.version(&path) {
-                if version(&v)? >= next {
-                    return Err("Already up to date. Check again.".into());
+        let bin = match adapter.install {
+            Install::Pinned(pkg) => {
+                if release != pkg.version {
+                    return Err("Unknown agent release.".into());
                 }
+                let candidate = pkg.stage(dir.path())?;
+                let _lock = state
+                    .integration
+                    .try_lock()
+                    .map_err(|_| "Workspace busy. Retry the update.")?;
+                idle(&state)?;
+                pkg.activate(&candidate, &dest)?
             }
-        }
-        if latest(name, dir.path())? != release {
-            return Err("The release changed. Check again before installing.".into());
-        }
-        let candidate = stage(name, &release, dir.path())?;
-        let verified = gate.verify_update(&candidate, &release)?;
-        let _lock = state
-            .integration
-            .try_lock()
-            .map_err(|_| "Workspace busy. Retry the update.")?;
-        idle(&state)?;
-        gate.activate(verified, &dest)?;
+            Install::Native { gate, .. } => {
+                let next = version(&release)?;
+                if let Ok(path) = state.binary(name) {
+                    if let Some(v) = gate.version(&path) {
+                        if version(&v)? >= next {
+                            return Err("Already up to date. Check again.".into());
+                        }
+                    }
+                }
+                if latest(name, dir.path())? != release {
+                    return Err("The release changed. Check again before installing.".into());
+                }
+                let candidate = stage(name, &release, dir.path())?;
+                let verified = gate.verify_update(&candidate, &release)?;
+                let _lock = state
+                    .integration
+                    .try_lock()
+                    .map_err(|_| "Workspace busy. Retry the update.")?;
+                idle(&state)?;
+                gate.activate(verified, &dest)?;
+                dest
+            }
+        };
         state.catalog.lock().unwrap().remove(name);
-        state.providers.lock().unwrap().insert(name, Ok(dest));
+        state.providers.lock().unwrap().insert(name, Ok(bin));
         refresh(&app);
         Ok(())
     })
@@ -242,7 +250,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let release = latest(name, dir.path()).unwrap();
             let path = stage(name, &release, dir.path()).unwrap();
-            let gate = Gate::new(name, "", "");
+            let gate = crate::verification::Gate::new(name, "", "");
             let candidate = gate.verify_update(&path, &release).unwrap();
             let dest = dir.path().join("active");
             gate.activate(candidate, &dest).unwrap();

@@ -143,6 +143,17 @@ const { chromium } = require("playwright"),
                 peers: [["codex", "192.0.2.1:443"]],
               };
             case "list_models":
+              if (["cursor", "kimi"].includes(body.provider))
+                return [
+                  {
+                    id: body.provider + "-test",
+                    label: body.provider + " test model",
+                    efforts: [],
+                    default_effort: null,
+                    fast: false,
+                    preferred: true,
+                  },
+                ];
               return body.provider === "claude"
                 ? [
                     {
@@ -221,6 +232,32 @@ const { chromium } = require("playwright"),
               };
               if (window.long) state.tasks[0].last_message_id = 161;
               const snapshot = structuredClone(state);
+              snapshot.providers = ["codex", "claude", "cursor", "kimi"].map(
+                (id) => ({
+                  id,
+                  name: id[0].toUpperCase() + id.slice(1),
+                  version: {
+                    codex: state.provider,
+                    claude: state.claude,
+                    cursor: "2026.12.15-99da7c2",
+                    kimi: "1.52.0",
+                  }[id],
+                  error: id === "claude" ? state.claude_error : null,
+                  modes:
+                    id === "cursor"
+                      ? ["read-only", "auto"]
+                      : id === "kimi"
+                        ? ["read-only", "supervised", "auto"]
+                        : ["read-only", "supervised", "auto", "dangerous"],
+                  fileApprovals: ["kimi", "claude"].includes(id),
+                  needsGrant: id === "claude",
+                  metered: id !== "cursor",
+                  helpers: ["codex", "claude"].includes(id),
+                  summaries: ["codex", "claude"].includes(id),
+                  quota: ["codex", "claude"].includes(id),
+                  notice: "Local exporter check passed for this executable.",
+                }),
+              );
               if (window.checkoutMissing) {
                 snapshot.git_projects = [];
                 for (const task of snapshot.tasks) task.branch = null;
@@ -697,6 +734,7 @@ const { chromium } = require("playwright"),
               state.quotas = [
                 {
                   id: 1,
+                  provider: "codex",
                   name: "codex",
                   kind: "primary",
                   minutes: 300,
@@ -713,6 +751,7 @@ const { chromium } = require("playwright"),
               state.quotas = [
                 {
                   id: 1,
+                  provider: "codex",
                   name: "codex",
                   kind: "primary",
                   minutes: 300,
@@ -722,6 +761,7 @@ const { chromium } = require("playwright"),
                 },
                 {
                   id: 2,
+                  provider: "codex",
                   name: "codex",
                   kind: "secondary",
                   minutes: 10080,
@@ -731,6 +771,7 @@ const { chromium } = require("playwright"),
                 },
                 {
                   id: 3,
+                  provider: "codex",
                   name: "Spark",
                   kind: "primary",
                   minutes: 10080,
@@ -854,7 +895,26 @@ const { chromium } = require("playwright"),
     assert.equal(await draft.inputValue(), original);
     assert.equal(await p.getByRole("dialog").count(), 0);
     const chooseModel = p.getByRole("button", { name: /Choose model/ });
+    for (const [name, modes] of [
+      ["Cursor", 2],
+      ["Kimi", 4],
+    ]) {
+      await chooseModel.click();
+      await click(name + " models");
+      await click(name.toLowerCase() + " test model");
+      await p.getByLabel("Message " + name).waitFor();
+      await p.keyboard.press("Escape");
+      await p.getByRole("combobox", { name: "Chat permissions" }).click();
+      await p.getByRole("listbox").waitFor();
+      assert.equal(await p.getByRole("option").count(), modes);
+      assert.equal(
+        await p.getByRole("option", { name: /Full access/ }).count(),
+        0,
+      );
+      await p.keyboard.press("Escape");
+    }
     await chooseModel.click();
+    await click("Codex models");
     await p.getByLabel("Search models").fill("6.3");
     await click("GPT-6.3-Astra");
     await p.waitForFunction(() => window.choice?.model === "gpt-6.3-astra");

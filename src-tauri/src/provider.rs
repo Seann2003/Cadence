@@ -9,7 +9,8 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
-    path::{Path, PathBuf},
+    os::unix::fs::MetadataExt,
+    path::{Component, Path, PathBuf},
     process::Stdio,
     sync::Mutex,
     time::Duration,
@@ -95,6 +96,51 @@ fn checked_version(path: &Path) -> Result<String> {
         return Ok(VERSION.into());
     }
     GATE.checked_version(path)
+}
+
+pub(crate) fn safe_target(root: &Path, value: &Value) -> bool {
+    let Some(file) = value["file_path"].as_str() else {
+        return false;
+    };
+    let Ok(relative) = Path::new(file).strip_prefix(root) else {
+        return false;
+    };
+    if relative.as_os_str().is_empty() || file.chars().any(char::is_control) {
+        return false;
+    }
+    let mut path = root.to_owned();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return false;
+        };
+        let name = part.to_string_lossy().to_lowercase();
+        if matches!(
+            name.as_str(),
+            ".git"
+                | ".cursor"
+                | ".kimi"
+                | ".claude"
+                | ".codex"
+                | ".ssh"
+                | ".npmrc"
+                | ".netrc"
+                | ".aws"
+                | "id_rsa"
+                | "id_ed25519"
+        ) || name.starts_with(".env")
+            || name.ends_with(".pem")
+            || name.ends_with(".key")
+        {
+            return false;
+        }
+        path.push(part);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() || (meta.is_file() && meta.nlink() == 1) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 #[derive(Serialize, Clone, Debug)]

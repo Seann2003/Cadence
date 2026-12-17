@@ -1,7 +1,7 @@
 import { Dropdown } from "./Dropdown";
 import { IconShieldCheck } from "@tabler/icons-react";
 import { useState } from "react";
-import type { Policy, Task } from "./model";
+import type { Harness, Policy, Task } from "./model";
 
 export function modeName(value?: string) {
   switch (value) {
@@ -16,19 +16,22 @@ export function modeName(value?: string) {
   }
 }
 
-export function modeDetails(mode: string, claude: boolean) {
+export function modeDetails(mode: string, harness?: Harness) {
+  if (!harness?.modes.includes(mode)) return "Choose a supported mode.";
   switch (mode) {
     case "dangerous":
       return "Dangerously skip permissions. Shell commands and edits can run without approval, access the network and change files outside this workspace.";
     case "auto":
-      return claude
-        ? "Claude can edit files in this workspace without asking. Shell commands are disabled."
+      return !harness.modes.includes("dangerous") || harness.fileApprovals
+        ? harness.name +
+            " can edit files in this workspace without asking. Shell commands are disabled."
         : "Codex can edit files and run sandboxed commands. Requests for more access are denied.";
     case "read-only":
       return "Read-only. Agent edits are blocked.";
     default:
-      return claude
-        ? "Claude asks before each file edit. Shell commands are disabled."
+      return harness.fileApprovals
+        ? harness.name +
+            " asks before each file edit. Shell commands are disabled."
         : "Codex can edit workspace files and asks before running commands that need more access.";
   }
 }
@@ -39,6 +42,7 @@ const defaults = ["supervised", "read-only"].map((value) => ({
 }));
 
 export function Permissions({
+  harness,
   mode,
   task,
   disabled,
@@ -46,6 +50,7 @@ export function Permissions({
   onOpenChange,
   onChange,
 }: {
+  harness?: Harness;
   mode?: string;
   task: Task;
   disabled: boolean;
@@ -53,12 +58,11 @@ export function Permissions({
   onOpenChange: (open: boolean) => void;
   onChange: (value: string) => void;
 }) {
-  const claude = task.provider === "claude";
   const inherited = !task.mode_override;
   return (
     <Dropdown
       label="Chat permissions"
-      title={`Chat permissions · ${inherited ? "Project default · " : ""}${modeName(task.mode)}. ${modeDetails(task.mode, claude)}`}
+      title={`Chat permissions · ${inherited ? "Project default · " : ""}${modeName(task.mode)}. ${modeDetails(task.mode, harness)}`}
       className={
         "footMode " +
         (task.mode === "dangerous"
@@ -88,9 +92,9 @@ export function Permissions({
         {
           value: "supervised",
           label: "Supervised",
-          detail: modeDetails("supervised", claude),
+          detail: modeDetails("supervised", harness),
         },
-        { value: "auto", label: "Auto", detail: modeDetails("auto", claude) },
+        { value: "auto", label: "Auto", detail: modeDetails("auto", harness) },
         {
           value: "dangerous",
           label: "Full access",
@@ -98,7 +102,9 @@ export function Permissions({
             "Dangerously skip permissions. Commands can affect files outside this workspace.",
           danger: true,
         },
-      ]}
+      ].filter((option) =>
+        harness?.modes.includes(option.value || mode || "supervised"),
+      )}
     />
   );
 }

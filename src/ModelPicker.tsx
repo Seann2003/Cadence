@@ -1,11 +1,10 @@
+import { ProviderIcon } from "./ProviderIcon";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   IconBolt,
   IconBoltFilled,
   IconChevronDown,
-  IconBrandClaude,
-  IconBrandOpenai,
   IconCheck,
   IconRefresh,
   IconSearch,
@@ -13,7 +12,7 @@ import {
   IconStar,
   IconStarFilled,
 } from "@tabler/icons-react";
-import { providerName, type Task } from "./model";
+import { providerName, type Task, type Harness } from "./model";
 import { modeName } from "./Settings";
 import "./composer.css";
 
@@ -48,24 +47,23 @@ function favorites() {
 }
 const effortName = (s: string) =>
   s === "xhigh" ? "Extra high" : s[0].toUpperCase() + s.slice(1);
-function Logo({ provider }: { provider: string }) {
-  return provider === "claude" ? <IconBrandClaude /> : <IconBrandOpenai />;
-}
 export function modelLabel(t: Task) {
   if (!t.model) return providerName(t.provider) + " default";
   const name = catalogs.get(t.provider)?.find((m) => m.id === t.model)?.label;
-  if (t.provider === "claude") return name || effortName(t.model);
+  if (t.provider !== "codex") return name || effortName(t.model);
   return (name || t.model)
     .replace(/^gpt-/i, "")
     .replace(/-([a-z])/gi, (_, l: string) => " " + l.toUpperCase());
 }
 
 export function ModelPicker({
+  providers,
   task,
   disabled,
   refresh,
   permissions,
 }: {
+  providers: Harness[];
   task: Task;
   disabled: boolean;
   refresh: () => Promise<void>;
@@ -251,7 +249,7 @@ export function ModelPicker({
           show(true);
         }}
       >
-        <Logo provider={task.provider} />
+        <ProviderIcon provider={task.provider} />
         <span className="clip">{label}</span>
         {task.effort && (
           <span className="effort">{effortName(task.effort)}</span>
@@ -281,7 +279,7 @@ export function ModelPicker({
               >
                 <IconStarFilled />
               </button>
-              {["codex", "claude"].map((p) => {
+              {providers.map(({ id: p }) => {
                 const locked = task.has_thread && task.provider !== p;
                 return (
                   <button
@@ -297,7 +295,7 @@ export function ModelPicker({
                     aria-pressed={p === provider && !onlyStars}
                     onClick={() => tab(p)}
                   >
-                    <Logo provider={p} />
+                    <ProviderIcon provider={p} />
                   </button>
                 );
               })}
@@ -360,7 +358,7 @@ export function ModelPicker({
                             select(m);
                           }}
                         >
-                          <Logo provider={provider} />
+                          <ProviderIcon provider={provider} />
                           <span className="clip">{m.label}</span>
                           {checked && <IconCheck className="accent" />}
                           {i < 9 && <kbd>⌘{i + 1}</kbd>}

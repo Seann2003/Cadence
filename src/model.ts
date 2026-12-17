@@ -28,6 +28,7 @@ export type Task = {
 export type Message = {
   id: number;
   role: string;
+  provider?: string | null;
   body: string;
   peer?: string | null;
   delivery?:
@@ -45,8 +46,29 @@ export type Approval = {
   cwd: string;
   reason: string;
 };
-export const providerName = (provider?: string) =>
-  provider === "claude" ? "Claude" : "Codex";
+export type Harness = {
+  id: string;
+  name: string;
+  version: string | null;
+  error: string | null;
+  modes: string[];
+  helpers: boolean;
+  summaries: boolean;
+  metered: boolean;
+  quota: boolean;
+  fileApprovals: boolean;
+  needsGrant: boolean;
+  notice: string;
+};
+export const providerName = (id?: string) =>
+  id ? id[0].toUpperCase() + id.slice(1) : "Unknown provider";
+export function newProvider(providers: Harness[], remembered: string | null) {
+  return (
+    providers.find((p) => p.id === remembered)?.id ??
+    providers.find((p) => p.version)?.id ??
+    providers[0]?.id
+  );
+}
 export type Policy = {
   identity: string;
   mode: string;
@@ -62,8 +84,7 @@ export type Snapshot = {
   links?: [string, string][];
   meters?: Record<string, import("./Metering").Meter>;
   policies: Record<string, Policy>;
-  claude: string | null;
-  claude_error: string | null;
+  providers: Harness[];
   tasks: Task[];
   projects: string[];
   git_projects: string[];
@@ -73,8 +94,7 @@ export type Snapshot = {
   checking: boolean;
   quotas: Quota[];
   resets: number | null;
-  provider: string | null;
-  error: string | null;
+
   approvals: Record<string, Approval[]>;
 };
 export function usage(t: Pick<Task, "budget" | "tokens" | "warned">) {

@@ -81,21 +81,15 @@ fn parse(bytes: &[u8], allowed: &HashMap<i32, String>) -> Result<BTreeSet<(Strin
     Ok(peers)
 }
 
-async fn observe(
-    leaders: &[Leader],
-    cli: Option<&Path>,
-    claude: Option<&Path>,
-) -> Result<Observation> {
+async fn observe(leaders: &[Leader], paths: &crate::Providers) -> Result<Observation> {
     if leaders.is_empty() {
         return Ok(Observation::default());
     }
     let boot = recovery::boot()?;
     let verified = |leader: &Leader| {
-        let path = match leader.provider.as_str() {
-            "codex" => cli,
-            "claude" => claude,
-            _ => None,
-        };
+        let path = paths
+            .get(leader.provider.as_str())
+            .and_then(|p| p.as_deref().ok());
         path.is_some_and(|path| leader.verified(boot, path))
     };
     let targets = leaders.iter().filter(|l| verified(l)).collect::<Vec<_>>();
@@ -152,12 +146,8 @@ async fn observe(
 #[tauri::command]
 pub async fn connections(state: State<'_, Shared>) -> Result<Observation> {
     let leaders = candidates(&state.db.lock().unwrap())?;
-    observe(
-        &leaders,
-        state.binary("codex").as_deref().ok(),
-        state.binary("claude").as_deref().ok(),
-    )
-    .await
+    let paths = state.providers.lock().unwrap().clone();
+    observe(&leaders, &paths).await
 }
 
 #[cfg(test)]
@@ -205,12 +195,24 @@ mod tests {
         .unwrap();
         recovery::register(&db, "id", child.id()).unwrap();
         let mut leaders = candidates(&db).unwrap();
-        let sample = observe(&leaders, None, Some(executable)).await;
-        let shell = observe(&leaders, None, Some(Path::new("/bin/sh")))
-            .await
-            .unwrap();
+        let sample = observe(
+            &leaders,
+            &crate::Providers::from([("claude", Ok(executable.to_owned()))]),
+        )
+        .await;
+        let shell = observe(
+            &leaders,
+            &crate::Providers::from([("claude", Ok("/bin/sh".into()))]),
+        )
+        .await
+        .unwrap();
         leaders[0].stamp.push('0');
-        let stale = observe(&leaders, None, Some(executable)).await.unwrap();
+        let stale = observe(
+            &leaders,
+            &crate::Providers::from([("claude", Ok(executable.to_owned()))]),
+        )
+        .await
+        .unwrap();
         drop(socket);
         let _ = child.kill();
         child.wait().unwrap();

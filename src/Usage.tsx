@@ -1,9 +1,8 @@
+import { ProviderIcon } from "./ProviderIcon";
 import { useEffect, useRef, useState } from "react";
 import {
   IconAdjustments,
   IconArrowsSort,
-  IconBrandOpenai,
-  IconBrandClaude,
   IconChevronRight,
   IconGauge,
   IconInfoCircle,
@@ -90,11 +89,12 @@ export function Usage({
   const quotas = data.quotas.filter(
     (q) => q.reset * 1000 > (visible ? now : Date.now()),
   );
-  const provider = task?.provider ?? "codex";
-  const enabled = provider === "claude" ? data.claude : data.provider;
+  const provider = task?.provider ?? data.providers[0]?.id ?? "";
+  const harness = data.providers.find((h) => h.id === provider);
+  const enabled = harness?.version && harness.quota;
   const meter = task && data.meters?.[task.id];
   const context = contextPercent(meter);
-  const current = quotas.filter((q) => (q.provider ?? "codex") === provider);
+  const current = quotas.filter((q) => q.provider === provider);
   const highest = current.length
     ? Math.max(...current.map((q) => q.used))
     : null;
@@ -166,7 +166,7 @@ export function Usage({
           </span>
         )}
         <span className={(highest ?? 0) >= 90 ? "amber" : ""}>
-          {provider === "claude" ? <IconBrandClaude /> : <IconBrandOpenai />}
+          <ProviderIcon provider={provider} />
           {highest === null ? "—" : display(highest)}
         </span>
         {used + queued > 0 && (
@@ -224,7 +224,9 @@ export function Usage({
                     <div className="line">
                       <b className="clip" title={q.name}>
                         {providerName(q.provider)} ·{" "}
-                        {["codex", "claude"].includes(q.name.toLowerCase())
+                        {data.providers.some(
+                          (h) => h.id === q.name.toLowerCase(),
+                        )
                           ? ""
                           : q.name + " · "}
                         {window === "7d" ? "Weekly" : window}
@@ -256,7 +258,7 @@ export function Usage({
                   : providerName(provider) + " usage unavailable."}
               </p>
             ) : null}
-            {data.resets != null && (
+            {provider === "codex" && data.resets != null && (
               <p>
                 Codex · {data.resets} {data.resets === 1 ? "reset" : "resets"}{" "}
                 available

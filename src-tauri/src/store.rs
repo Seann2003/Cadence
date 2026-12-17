@@ -67,6 +67,7 @@ pub struct Task {
 pub struct Message {
     pub id: i64,
     pub role: String,
+    pub provider: Option<String>,
     pub body: String,
     pub peer: Option<String>,
     pub delivery: Option<String>,
@@ -86,7 +87,7 @@ impl Db {
         let version: i32 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 8 {
+        if version > 9 {
             return Err("This database needs a newer Cadence version.".into());
         }
         c.execute_batch(
@@ -191,6 +192,26 @@ impl Db {
               PRAGMA user_version=8;",
             )
             .map_err(crate::err)?;
+        }
+        if version < 9 {
+            // Keep the task table and its dependent foreign keys intact. The
+            // registry validates IDs. A later harness requires no schema edit.
+            tx.execute_batch("
+                DROP INDEX one_import;
+                DROP TRIGGER unlink_provider;
+                ALTER TABLE tasks RENAME COLUMN provider TO old_provider;
+                ALTER TABLE tasks ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex'
+                    CHECK(length(provider) BETWEEN 1 AND 48 AND provider NOT GLOB '*[^a-z0-9_-]*');
+                UPDATE tasks SET provider=old_provider;
+                ALTER TABLE tasks DROP COLUMN old_provider;
+                CREATE UNIQUE INDEX one_import ON tasks(provider,source_session) WHERE source_session IS NOT NULL;
+                CREATE TRIGGER unlink_provider AFTER UPDATE OF provider ON tasks
+                    WHEN new.provider<>old.provider BEGIN
+                    DELETE FROM task_links WHERE source=new.id OR target=new.id; END;
+                ALTER TABLE messages ADD COLUMN provider TEXT;
+                UPDATE messages SET provider=CASE WHEN role IN ('claude','claude_reviewer') THEN 'claude' ELSE 'codex' END
+                    WHERE role IN ('assistant','reviewer','claude','claude_reviewer');
+                PRAGMA user_version=9;").map_err(crate::err)?;
         }
         tx.execute_batch(
             "UPDATE messages SET delivery='unconfirmed' WHERE delivery='sending';
@@ -363,7 +384,7 @@ impl Db {
     }
     pub fn messages(&self, id: &str, before: Option<i64>) -> Sql<Vec<Message>> {
         let mut statement = self.0.prepare(
-            "SELECT id,role,body,peer,delivery FROM messages WHERE task=? AND id<? ORDER BY id DESC LIMIT 61",
+            "SELECT id,role,body,peer,delivery,provider FROM messages WHERE task=? AND id<? ORDER BY id DESC LIMIT 61",
         )?;
         let rows = statement.query_map(params![id, before.unwrap_or(i64::MAX)], |r| {
             Ok(Message {
@@ -372,6 +393,7 @@ impl Db {
                 body: r.get(2)?,
                 peer: r.get(3)?,
                 delivery: r.get(4)?,
+                provider: r.get(5)?,
             })
         })?;
         rows.collect()
@@ -395,7 +417,10 @@ impl Db {
     }
     pub fn msg(&self, id: &str, role: &str, body: &str) -> Sql<()> {
         self.0.execute(
-            "INSERT INTO messages(task,role,body) VALUES(?,?,?)",
+            "INSERT INTO messages(task,role,body,provider) VALUES(?1,?2,?3,
+                CASE WHEN ?2 IN ('claude','claude_reviewer') THEN 'claude'
+                     WHEN ?2 IN ('assistant','reviewer') THEN
+                        (SELECT coalesce(running_provider,provider) FROM tasks WHERE id=?1) END)",
             params![id, role, redact(body)],
         )?;
         Ok(())
@@ -718,7 +743,7 @@ mod tests {
         db.0.execute("UPDATE tasks SET tokens=20", []).unwrap();
         assert!(db.queue("q", "action", "over limit", false).is_err());
         assert!(db.queue("s", "action", "uncertain", false).is_err());
-        db.0.execute_batch("PRAGMA user_version=9").unwrap();
+        db.0.execute_batch("PRAGMA user_version=10").unwrap();
         drop(db);
         assert!(Db::open(&path).is_err());
     }

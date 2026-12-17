@@ -1,9 +1,8 @@
+import { providerIcon } from "./ProviderIcon";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   IconActivity,
-  IconBrandClaude,
-  IconBrandOpenai,
   IconChevronDown,
   IconChevronRight,
   IconUsersGroup,
@@ -18,7 +17,7 @@ type Agent = {
   status: string;
   result: string;
 };
-type Report = { provider: "Claude" | "Codex"; agents: Agent[] };
+type Report = { provider: string; agents: Agent[] };
 
 function statusOf(task: Task, agent: Agent, lead: boolean) {
   if (lead) return task.status === "Finished" ? "Completed" : task.status;
@@ -29,8 +28,7 @@ function statusOf(task: Task, agent: Agent, lead: boolean) {
 
 function AgentRows({ task, report }: { task: Task; report: Report }) {
   const [expanded, select] = useState(report.agents.length === 1 ? 0 : -1);
-  const Brand =
-    report.provider === "Claude" ? IconBrandClaude : IconBrandOpenai;
+  const Brand = providerIcon(report.provider.toLowerCase());
   return (
     <>
       <div className="agentsHeading line">

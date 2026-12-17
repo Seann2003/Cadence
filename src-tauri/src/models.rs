@@ -1,5 +1,7 @@
 // Only the verified CLI can supply wire identifiers. Labels never become CLI flags.
-use crate::{claude, err, meter, provider, store::Db, Result, Shared};
+#[cfg(test)]
+use crate::{claude, provider};
+use crate::{err, meter, store::Db, Result, Shared};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,7 +17,22 @@ pub struct Model {
     preferred: bool,
 }
 
-fn identifier(s: &str) -> bool {
+impl Model {
+    pub fn new(id: &str, label: &str, preferred: bool) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            preferred,
+            efforts: vec![],
+            default_effort: None,
+            fast: false,
+        }
+    }
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+pub(crate) fn identifier(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
         && !s.starts_with('-')
@@ -23,7 +40,11 @@ fn identifier(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._-[]".contains(&c))
 }
 pub fn parse(provider: &str, rows: &Value) -> Result<Vec<Model>> {
-    let claude = provider == "claude";
+    let claude = match provider {
+        "claude" => true,
+        "codex" => false,
+        _ => return Err("Unknown catalog format.".into()),
+    };
     let mut list = vec![];
     for row in rows.as_array().ok_or("Invalid model catalog.")? {
         let Some(id) = row[if claude { "value" } else { "model" }]
@@ -81,12 +102,12 @@ pub fn parse(provider: &str, rows: &Value) -> Result<Vec<Model>> {
 
 #[tauri::command]
 pub async fn list_models(state: State<'_, Shared>, provider: String) -> Result<Vec<Model>> {
-    let raw = match provider.as_str() {
-        "claude" => claude::models(&state.binary("claude")?).await?,
-        "codex" => provider::models(&state.binary("codex")?).await?,
-        _ => return Err("Unknown provider.".into()),
-    };
-    let rows = parse(&provider, &raw)?;
+    let adapter = crate::harness::get(&provider)?;
+    let binary = state.binary(&provider)?;
+    let rows = (adapter.catalog)(&binary).await?;
+    if state.binary(&provider)? != binary {
+        return Err("Agent changed. Refresh models.".into());
+    }
     state.catalog.lock().unwrap().insert(provider, rows.clone());
     Ok(rows)
 }
@@ -99,6 +120,7 @@ pub struct Choice {
     fast: bool,
 }
 pub(crate) fn select(db: &Db, id: &str, c: &Choice, models: &[Model]) -> Result<()> {
+    crate::harness::get(&c.provider)?;
     let item = models
         .iter()
         .find(|m| m.id == c.model)

@@ -1,10 +1,7 @@
+import { ProviderIcon } from "./ProviderIcon";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import {
-  IconBrandClaude,
-  IconBrandOpenai,
-  IconNetwork,
-} from "@tabler/icons-react";
+import { IconNetwork } from "@tabler/icons-react";
 import { providerName } from "./model";
 import "./privacy.css";
 
@@ -57,11 +54,7 @@ export function Privacy() {
               <ul>
                 {sample.peers.map(([provider, peer]) => (
                   <li key={provider + peer} className="line">
-                    {provider === "claude" ? (
-                      <IconBrandClaude />
-                    ) : (
-                      <IconBrandOpenai />
-                    )}
+                    <ProviderIcon provider={provider} />
                     {providerName(provider)}
                     <code className="push">{peer}</code>
                   </li>
@@ -95,6 +88,11 @@ export function Privacy() {
         <p>
           Claude disables nonessential traffic, telemetry, error reporting and
           OpenTelemetry. Managed policies can still apply.
+        </p>
+        <p>Kimi uses a restricted tool list and disables CLI telemetry.</p>
+        <p>
+          Cursor runs with a private configuration. Account privacy settings
+          apply. Cadence cannot verify Cursor telemetry suppression.
         </p>
       </details>
     </section>

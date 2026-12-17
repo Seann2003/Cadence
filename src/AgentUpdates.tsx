@@ -1,15 +1,11 @@
+import { providerIcon } from "./ProviderIcon";
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import {
-  IconBrandClaude,
-  IconBrandOpenai,
-  IconRefresh,
-} from "@tabler/icons-react";
+import { IconRefresh } from "@tabler/icons-react";
 import { providerName, type Snapshot } from "./model";
 import { clearModelCatalog } from "./ModelPicker";
 
-const agents = ["codex", "claude"] as const;
-type Agent = (typeof agents)[number];
+type Agent = string;
 type Release = {
   version?: string;
   error?: string;
@@ -26,10 +22,11 @@ export function AgentUpdates({
   busy: boolean;
   perform: (f: () => Promise<void>) => Promise<void>;
 }) {
+  const agents = data.providers.map((h) => h.id);
   const [rows, set] = useState<Partial<Record<Agent, Release>>>({});
   const [check, retry] = useState(0);
   const current = (agent: Agent) =>
-    agent === "codex" ? data.provider : data.claude;
+    data.providers.find((h) => h.id === agent)?.version;
   const [confirm, review] = useState(false);
   const [finished, done] = useState(false);
   const selected = agents.filter((name) => rows[name]?.selected);
@@ -103,7 +100,7 @@ export function AgentUpdates({
       {agents.map((agent) => {
         const row = rows[agent],
           available = newer(agent),
-          Icon = agent === "codex" ? IconBrandOpenai : IconBrandClaude;
+          Icon = providerIcon(agent);
         if (confirm && !selected.includes(agent) && !row?.status && !row?.error)
           return null;
         return (
@@ -135,7 +132,7 @@ export function AgentUpdates({
               <small>
                 {row?.status ??
                   (!row?.version
-                    ? "Checking npm…"
+                    ? "Checking release…"
                     : available
                       ? "Update available"
                       : "Up to date")}
@@ -145,8 +142,8 @@ export function AgentUpdates({
         );
       })}
       <p>
-        Downloads from the official npm registry must pass signature and offline
-        privacy checks. Your terminal installations stay unchanged.
+        Cadence verifies native releases or checks the complete package against
+        a pinned release. Your terminal installations stay unchanged.
       </p>
       {locked && (
         <p className="amber">
