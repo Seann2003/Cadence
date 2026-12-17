@@ -114,3 +114,17 @@ dialog textarea.reviewGoal:focus {
 .engineering fieldset:disabled {
   opacity: 0.65;
 }
+.foot .guideButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  margin-right: 3px;
+  border-radius: 5px;
+}
+.foot .guideButton:hover,
+.foot .guideButton:focus-visible {
+  color: var(--ink);
+  background: var(--raised);
+}

@@ -874,7 +874,6 @@ const { chromium } = require("playwright"),
     );
     await p.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
-    await click("Task actions");
     await click("Project guide");
     await dialog
       .getByLabel("Project notes")
@@ -947,8 +946,8 @@ const { chromium } = require("playwright"),
     await report.waitFor({ state: "hidden" });
     assert.ok(await agents.evaluate((el) => el === document.activeElement));
     await click("Allow once");
-    await click("Task actions");
-    await click("Token budget");
+    await p.getByRole("button", { name: "Usage overview" }).click();
+    await p.getByRole("button", { name: /Task tokens/ }).click();
     await dialog.getByText("90 ms", { exact: true }).waitFor();
     await p.keyboard.press("Escape");
     await click("Review changes");
@@ -1236,6 +1235,10 @@ const { chromium } = require("playwright"),
     await p.locator("input[name=title]").fill("Summarize notes");
     await click("Create task");
     await p.getByText("Ready in Notes").waitFor();
+    await click("Project guide");
+    await dialog.getByLabel("Project notes").waitFor();
+    assert.equal(await dialog.getByLabel("Local check command").count(), 0);
+    await p.keyboard.press("Escape");
     await p.evaluate(() => window.detach());
     await click("Force stop");
     await action("Cancel");

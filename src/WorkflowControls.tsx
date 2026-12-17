@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  IconBook2,
   IconChevronDown,
   IconChecks,
   IconAdjustmentsHorizontal,
@@ -21,34 +22,52 @@ import "./engineering.css";
 export function WorkflowPicker({
   mode,
   choose,
+  guide,
+  busy,
 }: {
   mode: Engineering;
   choose: (m: Engineering) => void;
+  guide: () => void;
+  busy: boolean;
 }) {
   return (
-    <label className="workflowPicker" title={descriptions[mode]}>
-      <IconAdjustmentsHorizontal />
-      {mode}
-      <IconChevronDown />
-      <select
-        aria-label="Engineering mode"
-        value={mode}
-        onChange={(e) => choose(e.target.value as Engineering)}
+    <>
+      <label className="workflowPicker" title={descriptions[mode]}>
+        <IconAdjustmentsHorizontal />
+        {mode}
+        <IconChevronDown />
+        <select
+          aria-label="Engineering mode"
+          value={mode}
+          onChange={(e) => choose(e.target.value as Engineering)}
+        >
+          {modes.map((m) => (
+            <option key={m}>{m}</option>
+          ))}
+        </select>
+      </label>
+      <button
+        className="guideButton"
+        type="button"
+        title="Project guide"
+        aria-label="Project guide"
+        disabled={busy}
+        onClick={guide}
       >
-        {modes.map((m) => (
-          <option key={m}>{m}</option>
-        ))}
-      </select>
-    </label>
+        <IconBook2 />
+      </button>
+    </>
   );
 }
 
 export function GuideEditor({
   context,
+  local,
   busy,
   save,
 }: {
   context: Context;
+  local: boolean;
   busy: boolean;
   save: (g: Guide) => void;
 }) {
@@ -60,7 +79,7 @@ export function GuideEditor({
         const fields = new FormData(e.currentTarget);
         save({
           notes: String(fields.get("notes")),
-          recipe: String(fields.get("recipe")),
+          recipe: local ? context.guide.recipe : String(fields.get("recipe")),
         });
       }}
     >
@@ -80,30 +99,34 @@ export function GuideEditor({
           }
         />
       </label>
-      <p>
-        Prefix a line with [apps/web] to include it only when that package or a
-        child package is selected.
-      </p>
-      {context.packages.length > 0 && (
-        <details>
-          <summary>{context.packages.length} tracked manifests</summary>
-          <pre className="command">{context.packages.join("\n")}</pre>
-        </details>
+      {!local && (
+        <>
+          <p>
+            Prefix a line with [apps/web] to include it only when that package
+            or a child package is selected.
+          </p>
+          {context.packages.length > 0 && (
+            <details>
+              <summary>{context.packages.length} tracked manifests</summary>
+              <pre className="command">{context.packages.join("\n")}</pre>
+            </details>
+          )}
+          <label>
+            Local check command
+            <textarea
+              rows={3}
+              name="recipe"
+              maxLength={4096}
+              defaultValue={context.guide.recipe}
+              placeholder={"npm ci --ignore-scripts\nnpm test"}
+            />
+          </label>
+          <p>
+            Saved commands require approval each time. Use an isolated Git task
+            for local checks. Keep credentials out of both fields.
+          </p>
+        </>
       )}
-      <label>
-        Local check command
-        <textarea
-          rows={3}
-          name="recipe"
-          maxLength={4096}
-          defaultValue={context.guide.recipe}
-          placeholder={"npm ci --ignore-scripts\nnpm test"}
-        />
-      </label>
-      <p>
-        Saved commands require approval each time. Use an isolated Git task for
-        local checks. Keep credentials out of both fields.
-      </p>
       <button className="btn primary" disabled={busy}>
         Save project guide
       </button>

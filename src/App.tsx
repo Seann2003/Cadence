@@ -1355,6 +1355,8 @@ function App() {
                 </div>
                 <div className="foot">
                   <WorkflowPicker
+                    guide={() => prepare("Project guide")}
+                    busy={busy}
                     mode={engineering}
                     choose={(m) => {
                       chooseMode(m);
@@ -1596,6 +1598,7 @@ function App() {
           )}
           {modal === "Project guide" && (
             <GuideEditor
+              local={task.local}
               busy={busy}
               context={context}
               save={(guide) =>
@@ -1767,10 +1770,6 @@ function App() {
               <button onClick={projectSettings}>
                 <IconSettings />
                 Project settings
-              </button>
-              <button disabled={busy} onClick={() => prepare("Project guide")}>
-                <IconGitBranch />
-                Project guide
               </button>
               <button onClick={() => open("Task usage")}>
                 <IconGauge />
