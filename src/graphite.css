@@ -1360,3 +1360,34 @@ dialog select {
     }
   }
 }
+
+dialog .settings .choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+dialog .choice input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.settings .projectPath {
+  overflow-wrap: anywhere;
+}
+.settings p {
+  font-size: 14px;
+}
+.taskOptions {
+  display: grid;
+  grid-template-columns: 1fr 1.65fr;
+  gap: 12px;
+}
+.taskOptions label {
+  margin: 0;
+  min-width: 0;
+}
+.taskOptions select {
+  font-size: 14px;
+}

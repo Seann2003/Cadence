@@ -1,6 +1,6 @@
 # Cadence — Smarter Parallel Agents + Light Recovery (working plan)
 
-**Current macOS build.** Cadence now includes the XY-Zed palette, local IBM Plex Sans and Lilex fonts, project creation and switching, searchable history, global agent limits, shared Codex usage windows, optional single-provider patch review and local squash integration. The implementation checklist below retains the original QA scope. Partial delivery does not imply every acceptance case has passed. See the [build notes and current limitations](README.md). Start with the [delivery plan](#delivery-plan), [implementation tasks](#implementation-tasks) and [review report](#gstack-review-report). Earlier alternatives are retained as decision history. The user authorized implementation after selecting Graphite. Earlier reviews describe the planning baseline.
+**Current macOS build.** Cadence now includes the XY-Zed palette, local IBM Plex Sans and Lilex fonts, project creation and switching, searchable history, global agent limits, Codex and Claude support, usage warnings, project settings, guarded recovery, optional same-provider patch review, local squash integration and guarded worktree cleanup. Plain folders run directly without Git initialization. The implementation checklist below retains the original QA scope. Partial delivery does not imply every acceptance case has passed. See the [build notes and current limitations](README.md). Start with the [delivery plan](#delivery-plan), [implementation tasks](#implementation-tasks) and [review report](#gstack-review-report). Earlier alternatives are retained as decision history. The user authorized implementation after selecting Graphite. Earlier reviews describe the planning baseline.
 
 **Desktop selection styling.** Use a background highlight for the selected task or project. Keep the left edge clear of accent stripes, including inset shadows. Keep the keyboard focus outline visible. See the [usage card with sample data](designs/usage.png).
 
@@ -74,7 +74,7 @@ Mode provenance: user chose "Scope expansion (recommended)" via AskUserQuestion,
 ### 0B. Existing leverage (greenfield: what we reuse instead of build)
 | Sub-problem | Reuse |
 |---|---|
-| Isolation | One branch and Git worktree per task by default, including the first solo task (D13) |
+| Isolation | Git projects use one branch and worktree per task. Plain folders use direct local tasks (D13) |
 | Agent execution | Codex app-server over standard input/output per active run (engineering D4 A). Check Claude repository trust before launch (engineering D5 A). |
 | Session resume | Claude session ID or Codex app-server thread ID after confirmed exit. A saved ID alone cannot restore a lost live connection. |
 | Event log + projections | Local SQLite in WAL mode. Keep conversation content in deletable records outside the append-only lifecycle log (D18). |
@@ -145,7 +145,7 @@ Check that closing during an approval wait and reopening from the tray restores 
 
 ### D13 — Isolate every task by default (revised A approved)
 
-Each new task gets its own branch and Git worktree, regardless of agent count or concurrency. Show the base commit and make clear that uncommitted changes in the original checkout stay there. Only explicit Local mode allows direct edits in that checkout. If isolation fails, stop before launching a writer and explain the failure. Never silently switch to Local mode.
+For a Git project, each new task gets its own branch and Git worktree, regardless of agent count or concurrency. Opening or creating a plain folder never initializes Git. Show direct local access before launch and serialize overlapping local tasks. Show the base commit and make clear that uncommitted changes in the original checkout stay there. Only explicit Local mode allows direct edits in that checkout. If isolation fails, stop before launching a writer and explain the failure. Never silently switch to Local mode.
 
 Follow-ups and resumes reuse the task workspace. An optional verifier reads the frozen candidate without becoming a second writer. D7 controls how many agents execute at once, independently of workspace allocation.
 

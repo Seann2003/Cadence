@@ -2,12 +2,20 @@ export type Task = {
   id: string;
   repo: string;
   base: string;
+  local: boolean;
   title: string;
   status: string;
   budget: number;
   tokens: number | null;
   warned: boolean;
   draft: string;
+  last_message_id: number | null;
+  provider: string;
+  mode: string;
+  mode_override: string | null;
+  setup_pending: boolean;
+  cleaned: boolean;
+  has_thread: boolean;
 };
 export type Message = { id: number; role: string; body: string };
 export type Approval = {
@@ -16,9 +24,21 @@ export type Approval = {
   cwd: string;
   reason: string;
 };
+export const providerName = (provider?: string) =>
+  provider === "claude" ? "Claude" : "Codex";
+export type Policy = {
+  identity: string;
+  mode: string;
+  setup: string;
+  claude_trusted: boolean;
+};
 export type Snapshot = {
+  policies: Record<string, Policy>;
+  claude: string | null;
+  claude_error: string | null;
   tasks: Task[];
   projects: string[];
+  local_projects: string[];
   selected: string | null;
   concurrency: number;
   quotas: Quota[];
@@ -41,7 +61,9 @@ export function usage(t: Pick<Task, "budget" | "tokens" | "warned">) {
 export const active = (t: Task) =>
   ["Starting", "Running", "Approval", "Queued"].includes(t.status);
 export const needs = (t: Task) =>
-  ["Approval", "Check workspace", "Failed", "Interrupted"].includes(t.status);
+  ["Approval", "Detached", "Check workspace", "Failed", "Interrupted"].includes(
+    t.status,
+  );
 export const folder = (path: string) => path.split("/").at(-1);
 
 // Preserve the chronological boundary around every permission, error and reply.
@@ -71,6 +93,7 @@ export type Preview = {
   result: string;
 };
 export type Quota = {
+  provider: string;
   id: number;
   name: string;
   kind: string;

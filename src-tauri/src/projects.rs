@@ -75,68 +75,64 @@ pub fn create(parent: &Path, name: &str, source: &str, input: &str) -> Result<St
     fs::create_dir(&dest)
         .map_err(|e| format!("Cannot create {name}. Choose a new folder name. {e}"))?;
     // Claim the directory exclusively. Never remove or repurpose a folder on failure.
-    let init = || -> Result<String> {
-        if let Some(url) = url {
-            git(
-                &dest,
-                &[
-                    "-c",
-                    "protocol.allow=never",
-                    "-c",
-                    "protocol.https.allow=always",
-                    "-c",
-                    "protocol.ssh.allow=always",
-                    "-c",
-                    "core.sshCommand=/usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
-                    "clone",
-                    "--quiet",
-                    "--no-recurse-submodules",
-                    "--",
-                    &url,
-                    ".",
-                ],
-            )?;
-        } else {
-            git(&dest, &["init", "-b", "main"])?;
-            git(
-                &dest,
-                &[
-                    "-c",
-                    "user.name=Cadence",
-                    "-c",
-                    "user.email=cadence@localhost",
-                    "commit",
-                    "--no-gpg-sign",
-                    "--allow-empty",
-                    "-m",
-                    "Initialize project",
-                ],
-            )?;
-        }
-        root(&dest)
-    };
-    init().map_err(|e| format!("{e} Check {} before retrying.", dest.display()))
+    if let Some(url) = url {
+        git(
+            &dest,
+            &[
+                "-c",
+                "protocol.allow=never",
+                "-c",
+                "protocol.https.allow=always",
+                "-c",
+                "protocol.ssh.allow=always",
+                "-c",
+                "core.sshCommand=/usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
+                "clone",
+                "--quiet",
+                "--no-recurse-submodules",
+                "--",
+                &url,
+                ".",
+            ],
+        )
+        .map_err(|e| format!("{e} Check {} before retrying.", dest.display()))?;
+
+        return root(&dest);
+    }
+    folder_path(&dest)
 }
 
-pub struct Import {
-    pub path: std::path::PathBuf,
-    pub files: Vec<String>,
-}
-
-fn ensure_plain(path: &Path) -> Result<()> {
-    if path.canonicalize().map_err(crate::err)? != path
+pub fn folder_path(path: &Path) -> Result<String> {
+    let path = path.canonicalize().map_err(crate::err)?;
+    if !path.is_dir()
         || path.parent().is_none()
         || path
             .ancestors()
-            .any(|p| p.join(".git").try_exists().unwrap_or(true))
-        || path.join("HEAD").exists() && path.join("objects").exists()
+            .any(|p| p.file_name().is_some_and(|n| n == ".git"))
+        || (path.join("HEAD").exists() && path.join("objects").exists())
         || std::env::var_os("HOME").is_some_and(|home| Path::new(&home) == path)
     {
-        return Err(
-            "Select a project folder or an existing Git checkout with at least one commit.".into(),
-        );
+        return Err("Choose a project folder.".into());
     }
-    Ok(())
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "Invalid project path.".into())
+}
+
+// A failed Git operation must never silently switch an isolated task to direct edits.
+pub fn local_stamp(repo: &str) -> Result<Option<String>> {
+    let path = Path::new(repo);
+    if folder_path(path)? != repo {
+        return Err("Project moved. Select its folder again.".into());
+    }
+    match fs::symlink_metadata(path.join(".git")) {
+        Ok(_) if root(path)? == repo => Ok(None),
+        Ok(_) => Err("Select the Git project root.".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            crate::cleanup::identity(path).map(Some)
+        }
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 pub fn check_files(files: &str) -> Result<Vec<String>> {
@@ -165,133 +161,50 @@ pub fn check_files(files: &str) -> Result<Vec<String>> {
     Ok(paths)
 }
 
-impl Import {
-    pub fn preview(path: std::path::PathBuf) -> Result<Self> {
-        ensure_plain(&path)?;
-        // A disposable Git directory applies Git's normal ignore rules without
-        // adding a .git directory or staging any content in the chosen folder.
-        let temp = tempfile::tempdir().map_err(crate::err)?;
-        git(temp.path(), &["init", "--bare"])?;
-        let files = git(
-            &path,
-            &[
-                "--git-dir",
-                temp.path().to_str().ok_or("Invalid temporary path")?,
-                "--work-tree",
-                ".",
-                "ls-files",
-                "--others",
-                "--exclude-standard",
-                "-z",
-            ],
-        )?;
-        let files = check_files(&files)?;
-        for file in &files {
-            if !fs::symlink_metadata(path.join(file))
-                .map_err(crate::err)?
-                .is_file()
-            {
-                return Err(format!(
-                    "Exclude links and special files such as {file} before importing."
-                ));
-            }
-        }
-        Ok(Self { path, files })
-    }
-    pub fn initialize(self) -> Result<String> {
-        if Self::preview(self.path.clone())?.files != self.files {
-            return Err("The file list changed. Select this folder again to review it.".into());
-        }
-        // Never replace an existing repository. Build Git metadata separately,
-        // on the same volume, and publish it only after validating the index.
-        let temp = tempfile::Builder::new()
-            .prefix(".cadence-")
-            .tempdir_in(self.path.parent().unwrap())
-            .map_err(crate::err)?;
-        git(temp.path(), &["init", "-b", "main"])?;
-        let meta = temp.path().join(".git");
-        let directory = meta.to_str().ok_or("Invalid temporary path")?;
-        let run = |args: &[&str]| {
-            let mut all = vec![
-                "--git-dir",
-                directory,
-                "--work-tree",
-                ".",
-                "--literal-pathspecs",
-            ];
-            all.extend_from_slice(args);
-            git(&self.path, &all)
-        };
-        for chunk in self.files.chunks(64) {
-            let mut args = vec!["add", "--"];
-            args.extend(chunk.iter().map(String::as_str));
-            run(&args)?;
-        }
-        let staged = run(&["ls-files", "-z"])?;
-        if check_files(&staged)? != self.files {
-            return Err("File list changed. Select this folder again.".into());
-        }
-        run(&[
+#[cfg(test)]
+pub fn test_repository(parent: &Path) -> String {
+    let repo = create(parent, "source", "new", "").unwrap();
+    let path = Path::new(&repo);
+    git(path, &["init", "-b", "main"]).unwrap();
+    git(
+        path,
+        &[
             "-c",
-            "user.name=Cadence",
+            "user.name=Test",
             "-c",
-            "user.email=cadence@localhost",
+            "user.email=test@example.invalid",
             "commit",
             "--no-gpg-sign",
             "--allow-empty",
             "-m",
-            "Initialize project",
-        ])?;
-        ensure_plain(&self.path)?;
-        let destination = self.path.join(".git");
-        // macOS exclusive rename fails even if a concurrent init created an empty folder.
-        use std::os::unix::ffi::OsStrExt;
-        let from = std::ffi::CString::new(meta.as_os_str().as_bytes()).map_err(crate::err)?;
-        let to = std::ffi::CString::new(destination.as_os_str().as_bytes()).map_err(crate::err)?;
-        if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } != 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        root(&self.path)
-    }
+            "base",
+        ],
+    )
+    .unwrap();
+    repo
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn plain_folder_import_only_commits_the_confirmed_file_list() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().canonicalize().unwrap().join("plain project");
-        fs::create_dir(&dir).unwrap();
-        fs::write(dir.join("one"), "here").unwrap();
-        fs::write(dir.join(".env"), "private").unwrap();
-        assert!(Import::preview(dir.clone()).is_err());
-        fs::write(dir.join(".gitignore"), ".env\n").unwrap();
-        let first = Import::preview(dir.clone()).unwrap();
-        assert_eq!(first.files, [".gitignore", "one"]);
-        fs::write(dir.join("two"), "there").unwrap();
-        assert!(first.initialize().is_err());
-        assert!(!dir.join(".git").exists());
-        Import::preview(dir.clone()).unwrap().initialize().unwrap();
-        assert_eq!(
-            git(&dir, &["ls-tree", "--name-only", "HEAD"]).unwrap(),
-            ".gitignore\none\ntwo"
-        );
-        assert_eq!(git(&dir, &["status", "--porcelain"]).unwrap(), "");
-        assert!(Import::preview(dir.clone()).is_err());
-    }
-    #[test]
-    fn project_creation_never_reuses_a_folder() {
+    fn local_projects_leave_existing_files_and_empty_folders_untouched() {
         let dir = tempfile::tempdir().unwrap();
         let path = create(dir.path(), "My Project", "new", "").unwrap();
-        assert_eq!(root(Path::new(&path)).unwrap(), path);
+        let folder = Path::new(&path);
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+        let stamp = local_stamp(&path).unwrap().unwrap();
+        fs::write(folder.join(".env"), "private").unwrap();
+        assert_eq!(folder_path(folder).unwrap(), path);
+        assert_eq!(local_stamp(&path).unwrap().unwrap(), stamp);
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+        assert!(!folder.join(".git").exists());
         for name in ["My Project", "..", "a/b", "--option", ".git", ""] {
             assert!(create(dir.path(), name, "new", "").is_err())
         }
-        assert_eq!(
-            git(Path::new(&path), &["log", "--format=%s"]).unwrap(),
-            "Initialize project"
-        );
+        fs::create_dir(folder.join(".git")).unwrap();
+        assert!(local_stamp(&path).is_err());
+        assert!(local_stamp(&test_repository(dir.path())).unwrap().is_none());
     }
     #[test]
     fn remote_sources_are_explicit_and_constrained() {

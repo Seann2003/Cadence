@@ -22,8 +22,11 @@ const { chromium } = require("playwright"),
         quotas: [],
         tasks: [],
         projects: [],
+        local_projects: [],
         approvals: {},
         provider: "0.177.4",
+        claude: "2.1.346",
+        policies: {},
       };
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 0,
@@ -34,14 +37,10 @@ const { chromium } = require("playwright"),
               return structuredClone(state);
             case "add_project": {
               let path = "/tmp/" + (body.name || "Atlas");
-              if (body.source === "local")
-                return { path, files: ["README.md"] };
+              if (body.source === "new") state.local_projects.push(path);
               state.projects.unshift(path);
               return { path };
             }
-            case "initialize_project":
-              state.projects.unshift(body.path);
-              return;
             case "select_project":
               state.selected = body.repo;
               return;
@@ -62,16 +61,42 @@ const { chromium } = require("playwright"),
             case "apply_changes":
               window.applied = body;
               return;
+            case "project_policy":
+              return (
+                state.policies[body.repo] ?? {
+                  identity: "local",
+                  mode: "supervised",
+                  setup: "",
+                  claude_trusted: false,
+                }
+              );
+            case "save_policy":
+              state.policies[body.repo] = body.settings;
+              window.savedPolicy = body;
+              return;
+            case "task_mode":
+              t.mode_override = body.mode;
+              t.mode =
+                body.mode ?? state.policies[t.repo]?.mode ?? "supervised";
+              return;
             case "create_task":
+              body = body.task;
               state.tasks.unshift({
                 ...body,
+                local: state.local_projects.includes(body.repo),
                 status: "Ready",
+                setup_pending: !state.local_projects.includes(body.repo),
+                mode_override: body.mode,
+                mode:
+                  body.mode ?? state.policies[body.repo]?.mode ?? "supervised",
                 base: "b63094fd",
                 tokens: null,
+                last_message_id: null,
                 draft: "",
               });
               return body.id;
             case "history":
+              window.historyReads = (window.historyReads ?? 0) + 1;
               if (t.status === "Finished")
                 return [
                   [
@@ -112,6 +137,7 @@ const { chromium } = require("playwright"),
                 return;
               }
               t.status = "Approval";
+              t.last_message_id = 2;
               t.tokens = 18200;
               state.approvals[t.id] = [
                 {
@@ -125,6 +151,7 @@ const { chromium } = require("playwright"),
             case "respond":
               state.approvals[t.id] = [];
               t.status = "Finished";
+              t.last_message_id = 6;
               for (const [name, status] of [
                 ["Fix sign-in redirect", "Running"],
                 ["Update search index", "Approval"],
@@ -216,7 +243,7 @@ const { chromium } = require("playwright"),
       .click();
     await shot("sources");
     await p.getByRole("option", { name: /Local folder/ }).click();
-    await click("Initialize & commit locally");
+
     await p.locator("input[name=title]").fill("Retry failed requests");
     await p.locator("input[type=number]").fill("20000");
     await shot("form");
@@ -290,7 +317,10 @@ const { chromium } = require("playwright"),
     await p.keyboard.press("Escape");
     await card.waitFor({ state: "hidden" });
 
+    assert.equal(await p.evaluate(() => window.historyReads), 2);
+    assert.equal(await p.locator(".worklog p").count(), 0);
     await p.locator(".worklog summary").click();
+    await p.waitForSelector(".worklog p");
     assert.ok((await p.innerText(".worklog")).includes("retry.ts"));
     await p.getByTitle("Hide sidebar").click();
     assert.equal(await p.locator("aside:visible").count(), 0);
@@ -320,7 +350,10 @@ const { chromium } = require("playwright"),
     );
     await click("Choose folder & clone");
     await p.waitForSelector("select");
-    assert.equal(await p.locator("select").inputValue(), "/tmp/Example");
+    assert.equal(
+      await p.locator("select[name=project]").inputValue(),
+      "/tmp/Example",
+    );
     await p.keyboard.press("Escape");
     await click("Switch project");
     await shot("switch");
@@ -337,6 +370,57 @@ const { chromium } = require("playwright"),
     await p.getByPlaceholder(/Search titles/).fill("exponential");
     await p.getByRole("dialog").getByText("Retry failed requests").click();
     await p.waitForSelector("textarea");
+    await click("Project settings");
+    await p.getByLabel("Trust Claude Code").check();
+    await p.getByLabel("Default permissions").selectOption("read-only");
+    const command = p.getByLabel("Worktree setup");
+    await command.fill("npm ci");
+    const save = p.getByRole("button", { name: "Save project settings" });
+    assert.ok(await save.isDisabled());
+    await p.getByLabel("Approve this exact command").check();
+    await command.fill("npm test");
+    assert.ok(await save.isDisabled());
+    await p.getByLabel("Approve this exact command").check();
+    await shot("settings");
+    await save.click();
+    await p.waitForFunction(
+      () =>
+        window.savedPolicy?.settings.claude_trusted &&
+        window.savedPolicy.approveSetup,
+    );
+    await p.keyboard.press("Meta+n");
+    await p.locator("input[name=title]").fill("Claude test");
+    await p.locator("select[name=provider]").selectOption("claude");
+    assert.match(
+      await p.locator("select[name=mode] option").first().innerText(),
+      /Read-only/,
+    );
+    await click("Create task");
+    await click("Read-only");
+    await p.locator("select[name=mode]").selectOption("supervised");
+    await click("Save permissions");
+    await p.getByLabel("Message Claude").fill("Check settings");
+    await p.keyboard.press("Enter");
+    await p.getByText("npm test", { exact: true }).waitFor();
+    await click("Send to Claude");
+    await p.getByText("Allow this file change once?").waitFor();
+    await click("Add project");
+    await p.getByRole("option", { name: /New project/ }).click();
+    await p.getByLabel("Project name").fill("Notes");
+    await click("Choose folder & create");
+    await p.getByText(/Tasks edit this folder directly/).waitFor();
+    await p.locator("input[name=title]").fill("Summarize notes");
+    await click("Create task");
+    await p.getByText("Ready in Notes").waitFor();
+    assert.equal(await p.locator("button.changes").count(), 0);
+    assert.equal(await p.getByText("Isolated worktree").count(), 0);
+    await click("Project settings");
+    await p.getByRole("dialog").waitFor();
+    assert.equal(await p.getByLabel("Worktree setup").count(), 0);
+    await p.keyboard.press("Escape");
+    await p.getByLabel("Message Codex").fill("Summarize notes");
+    await p.keyboard.press("Enter");
+    await p.getByText(/Edits go directly into the original folder/).waitFor();
     assert.deepEqual(errors, []);
     console.log("Frontend smoke test passed");
   } finally {

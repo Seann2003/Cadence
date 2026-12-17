@@ -6,7 +6,6 @@ import {
   IconCheck,
   IconFolder,
   IconFolderPlus,
-  IconGitBranch,
   IconLink,
   IconSearch,
   IconSquareDashed,
@@ -23,8 +22,8 @@ const sources = [
   {
     id: "new",
     name: "New project",
-    detail: "Start with an empty repository on main",
-    icon: IconGitBranch,
+    detail: "Create an empty folder",
+    icon: IconFolderPlus,
   },
   {
     id: "url",
@@ -163,7 +162,7 @@ export function Projects({
         <p>
           {clone
             ? "Only clone trusted code. Git will contact the remote using your local credentials. Keep tokens out of URLs."
-            : "Cadence will create a new folder and an empty first commit on main."}{" "}
+            : "Cadence will create an empty folder for your project."}{" "}
           Choose its parent folder next.
         </p>
         <button className="btn primary" disabled={busy}>

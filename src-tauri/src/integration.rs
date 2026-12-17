@@ -307,7 +307,7 @@ mod tests {
     fn stale_conflict_followup_and_crash_receipt() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let repo = projects::create(&root, "source", "new", "").unwrap();
+        let repo = projects::test_repository(&root);
         let r = Path::new(&repo);
         git(r, &["config", "user.name", "Tester"]).unwrap();
         git(r, &["config", "user.email", "test@example.invalid"]).unwrap();

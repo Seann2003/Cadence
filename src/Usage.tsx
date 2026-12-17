@@ -3,6 +3,7 @@ import {
   IconAdjustments,
   IconArrowsSort,
   IconBrandOpenai,
+  IconBrandClaude,
   IconChevronRight,
   IconGauge,
   IconRefresh,
@@ -11,6 +12,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   active,
   quotaWindow,
+  providerName,
   resetIn,
   usage,
   type Snapshot,
@@ -87,7 +89,11 @@ export function Usage({
   const quotas = data.quotas.filter(
     (q) => q.reset * 1000 > (visible ? now : Date.now()),
   );
-  const highest = quotas.length ? Math.max(...quotas.map((q) => q.used)) : null;
+  const provider = task?.provider ?? "codex";
+  const current = quotas.filter((q) => (q.provider ?? "codex") === provider);
+  const highest = current.length
+    ? Math.max(...current.map((q) => q.used))
+    : null;
   const running = data.tasks.filter(
     (t) => active(t) && t.status !== "Queued",
   ).length;
@@ -136,7 +142,9 @@ export function Usage({
           "Usage overview · " +
           label +
           (percent !== null ? " · Task " + display(percent) : "") +
-          (highest !== null ? " · Codex " + display(highest) : "")
+          (highest !== null
+            ? " · " + providerName(provider) + " " + display(highest)
+            : "")
         }
         aria-expanded={visible}
         aria-controls="usage-card"
@@ -156,7 +164,7 @@ export function Usage({
           </span>
         )}
         <span className={(highest ?? 0) >= 90 ? "amber" : ""}>
-          <IconBrandOpenai />
+          {provider === "claude" ? <IconBrandClaude /> : <IconBrandOpenai />}
           {highest === null ? "—" : display(highest)}
         </span>
         {running + queued > 0 && (
@@ -184,8 +192,7 @@ export function Usage({
             aria-label="Usage details"
           >
             <div className="line">
-              <IconBrandOpenai />
-              <b>Codex</b>
+              <b>Account usage</b>
               <button
                 className="push muted"
                 onClick={() => toggle(!left)}
@@ -206,7 +213,10 @@ export function Usage({
                   <div className="quotaRow" key={q.id}>
                     <div className="line">
                       <b className="clip" title={q.name}>
-                        {q.name.toLowerCase() === "codex" ? "" : q.name + " · "}
+                        {providerName(q.provider)} ·{" "}
+                        {["codex", "claude"].includes(q.name.toLowerCase())
+                          ? ""
+                          : q.name + " · "}
                         {window === "7d" ? "Weekly" : window}
                       </b>
                       <span
@@ -234,9 +244,13 @@ export function Usage({
                   : "Codex usage unavailable."}
               </p>
             ) : null}
+            {provider === "claude" && !current.length && (
+              <p>Claude usage appears when reported during a turn.</p>
+            )}
             {data.resets != null && (
               <p>
-                {data.resets} {data.resets === 1 ? "reset" : "resets"} available
+                Codex · {data.resets} {data.resets === 1 ? "reset" : "resets"}{" "}
+                available
               </p>
             )}
             {task && (

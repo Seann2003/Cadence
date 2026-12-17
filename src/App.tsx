@@ -16,6 +16,8 @@ import {
   IconClock,
   IconCircleCheck,
   IconBrandOpenai,
+  IconBrandClaude,
+  IconSettings,
   IconShieldCheck,
   IconTerminal2,
   IconGitBranch,
@@ -43,11 +45,15 @@ import {
   quotaWindow,
   allowanceWarning,
   type Snapshot,
+  type Policy,
+  providerName,
   type Message,
 } from "./model";
+import { Permissions, ProjectSettings, modeName } from "./Settings";
 import { Usage } from "./Usage";
 import { Projects } from "./Projects";
 import { Conversation } from "./Conversation";
+import { Diff } from "./Diff";
 import "./graphite.css";
 
 // macOS WebViews may not expose randomUUID for a custom URL scheme.
@@ -66,11 +72,15 @@ function actionId() {
 const initial: Snapshot = {
   tasks: [],
   projects: [],
+  local_projects: [],
   selected: null,
   concurrency: 2,
   quotas: [],
   resets: null,
   provider: null,
+  claude: null,
+  claude_error: null,
+  policies: {},
   error: null,
   approvals: {},
 };
@@ -81,6 +91,8 @@ function Status({ t }: { t: Task }) {
   if (active(t)) return <IconLoader2 className="blue" />;
   return t.status === "Finished" ? (
     <IconCircleCheck className="green" />
+  ) : t.local ? (
+    <IconFolder className="muted" />
   ) : (
     <IconGitBranch className="muted" />
   );
@@ -159,10 +171,6 @@ function App() {
     [error, fail] = useState(""),
     [busy, setBusy] = useState(false),
     [search, query] = useState("");
-  const [candidate, setCandidate] = useState<{
-    path: string;
-    files: string[];
-  } | null>(null);
   const [patch, setPatch] = useState<Preview | null>(null),
     [matches, setMatches] = useState<string[]>([]),
     [messages, setMessages] = useState<Message[]>([]),
@@ -198,16 +206,32 @@ function App() {
     );
     return () => clearTimeout(timer);
   }, [data.quotas]);
+  const [settings, setSettings] = useState<Policy>();
+  const [target, setTarget] = useState("");
+  const policy = data.policies?.[project];
+  const localProject = data.local_projects.includes(project);
+  const isClaude = task?.provider === "claude";
+  const provider = providerName(task?.provider);
+  const locked = ["Check workspace", "Detached"].includes(task?.status);
+  const needsTrust = isClaude && !policy?.claude_trusted;
+  const setup = (task?.setup_pending || task?.cleaned) && policy?.setup;
+  const providerError = isClaude ? data.claude_error : data.error;
+  const projectSettings = () =>
+    perform(async () => {
+      setSettings(await invoke<Policy>("project_policy", { repo: project }));
+      open("Project settings");
+    });
   const canSend =
     !!task &&
     !active(task) &&
     !info.atCap &&
-    task.status !== "Check workspace" &&
-    !!data.provider;
+    !locked &&
+    task.status !== "Preparing" &&
+    !!(isClaude ? data.claude : data.provider);
   const req = id && data.approvals[id]?.[0];
   const visible = filter ? data.tasks.filter(needs) : here;
   const close = () => {
-    setCandidate(null);
+    setTarget("");
     open("");
     query("");
     fail("");
@@ -326,21 +350,31 @@ function App() {
   }, [id]);
   useEffect(() => {
     if (!id) return;
+    if (task.last_message_id === null) {
+      setMessages([]);
+      setPage(0);
+      return;
+    }
     let ignore = false;
     invoke<Message[]>("history", { id })
       .then((rows) => {
         if (ignore) return;
+        const chronological = rows.reverse();
         setMessages((old) => [
-          ...old.filter((m) => rows.length === 60 && m.id < rows.at(-1)!.id),
-          ...rows.reverse(),
+          ...old.filter(
+            (m) => rows.length === 60 && m.id < chronological[0].id,
+          ),
+          ...chronological,
         ]);
-        setPage(rows.length === 60 ? rows[0].id : 0);
+        setPage(rows.length === 60 ? chronological[0].id : 0);
       })
-      .catch((e) => fail(String(e)));
+      .catch((e) => {
+        if (!ignore) fail(String(e));
+      });
     return () => {
       ignore = true;
     };
-  }, [id, data]);
+  }, [id, task?.last_message_id]);
   useEffect(() => {
     if (feed.current) feed.current.scrollTop = feed.current.scrollHeight;
   }, [messages.at(-1)?.id, id, req && req.key]);
@@ -352,15 +386,13 @@ function App() {
   };
   const add = (source: string, name: string, input: string) =>
     perform(async () => {
-      const result = await invoke<{ path: string; files?: string[] } | null>(
-        "add_project",
-        { source, name, input },
-      );
+      const result = await invoke<{ path: string } | null>("add_project", {
+        source,
+        name,
+        input,
+      });
       if (!result) return;
-      if (result.files) {
-        setCandidate({ path: result.path, files: result.files });
-        open("Initialize project?");
-      } else await startProject(result.path);
+      await startProject(result.path);
     });
   const review = () =>
     perform(async () => {
@@ -377,7 +409,7 @@ function App() {
   const send = () => {
     if (canSend && draft.trim()) {
       setPending(draft.trim());
-      open("Run with Codex?");
+      open("Run with " + provider + "?");
     }
   };
   const errorBox = error && (
@@ -401,7 +433,8 @@ function App() {
       <span className="grow">
         <span className="clip">{t.title}</span>
         <span className="caption">
-          {t.status} · {filter || modal ? folder(t.repo) : "Codex"}
+          {t.status} ·{" "}
+          {filter || modal ? folder(t.repo) : providerName(t.provider)}
         </span>
       </span>
     </button>
@@ -462,6 +495,17 @@ function App() {
             </span>
             <IconChevronDown />
           </button>
+          {project && !filter && (
+            <button
+              title="Project settings"
+              aria-label="Project settings"
+              className="ic"
+              disabled={busy}
+              onClick={projectSettings}
+            >
+              <IconSettings />
+            </button>
+          )}
           <button title="Add project" className="ic" onClick={pick}>
             <IconFolderPlus />
           </button>
@@ -505,14 +549,16 @@ function App() {
           <div className="grow" data-tauri-drag-region />
           {task && (
             <>
-              <button
-                className="changes"
-                disabled={busy || active(task)}
-                onClick={review}
-              >
-                <IconGitCompare />
-                Changes
-              </button>
+              {!task.local && (
+                <button
+                  className="changes"
+                  disabled={busy || active(task) || locked}
+                  onClick={review}
+                >
+                  <IconGitCompare />
+                  Changes
+                </button>
+              )}
               <button
                 className="ic"
                 title="Task actions"
@@ -536,9 +582,13 @@ function App() {
             </h1>
             <p>
               {project
-                ? "Each task in " +
-                  folder(project) +
-                  " starts on its own branch."
+                ? localProject
+                  ? "Tasks work directly in " +
+                    folder(project) +
+                    ", one at a time."
+                  : "Each task in " +
+                    folder(project) +
+                    " starts on its own branch."
                 : data.projects.length
                   ? "Switch projects with ⌘P. Tasks in other projects keep running."
                   : "Create a project, open a local folder or clone a trusted repository."}
@@ -599,31 +649,7 @@ function App() {
                 <IconX />
               </button>
             </div>
-            <div className="code">
-              {patch.patch ? (
-                <div className="lines">
-                  {patch.patch.split("\n").map((line, n) => (
-                    <div
-                      className={
-                        "ln " +
-                        (line.startsWith("+")
-                          ? "newline"
-                          : line.startsWith("-")
-                            ? "removed"
-                            : line.startsWith("@@")
-                              ? "hunk"
-                              : "")
-                      }
-                      key={n}
-                    >
-                      {line || " "}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="hint">No pending changes for this target.</p>
-              )}
-            </div>
+            <Diff key={patch.key} patch={patch.patch} />
             <div className="bottom">
               {patch.blocked && (
                 <div role="alert" className="amber reviewNote">
@@ -652,11 +678,7 @@ function App() {
                     </button>
                     <button
                       className="btn primary"
-                      disabled={
-                        busy ||
-                        active(task) ||
-                        task.status === "Check workspace"
-                      }
+                      disabled={busy || active(task) || locked}
                       onClick={() => open("Apply locally?")}
                     >
                       Apply locally
@@ -689,11 +711,21 @@ function App() {
                 )}
                 {messages.length === 0 && task.status === "Ready" && (
                   <div className="ready">
-                    <IconGitBranch className="accent" />
+                    {task.local ? (
+                      <IconFolder className="accent" />
+                    ) : (
+                      <IconGitBranch className="accent" />
+                    )}
                     <b>Ready in {folder(task.repo)}</b>
                     <p>
-                      Start from commit <code>{task.base.slice(0, 8)}</code>.
-                      Your original checkout stays untouched.
+                      {task.local ? (
+                        "Changes are made directly in this folder. Only one task can run here at a time."
+                      ) : (
+                        <>
+                          Start from commit <code>{task.base.slice(0, 8)}</code>
+                          . Your original checkout stays untouched.
+                        </>
+                      )}
                     </p>
                     <button
                       className="btn"
@@ -707,20 +739,69 @@ function App() {
                   </div>
                 )}
                 <Conversation messages={messages} />
-                {task.status === "Check workspace" && (
-                  <p className="error">
-                    Cadence cannot confirm ownership. This task is locked
-                    against a second launch. Check the worktree and running
-                    processes.
-                  </p>
+                {locked && (
+                  <div className="request">
+                    <p>
+                      {task.status === "Detached"
+                        ? "The previous process is still running without a connection."
+                        : "Process ownership is uncertain. Check the folder and running processes."}{" "}
+                      Cadence checks every 30 seconds and blocks duplicate
+                      launches.
+                    </p>
+                    <button
+                      className="btn"
+                      disabled={busy}
+                      onClick={() => perform(() => invoke("recheck"))}
+                    >
+                      <IconRefresh />
+                      Recheck
+                    </button>
+                  </div>
+                )}
+                {task.status === "Interrupted" && (
+                  <div className="request">
+                    <p>
+                      {task.has_thread
+                        ? "The previous process exited. Review changes before continuing the saved session."
+                        : "No saved session is available. Check the folder and send a new prompt to continue."}
+                    </p>
+                    {task.has_thread && (
+                      <button
+                        className="btn"
+                        disabled={!canSend || busy}
+                        onClick={() => {
+                          setPending(
+                            "Check the current workspace and continue the interrupted task from the saved session. Avoid repeating completed work.",
+                          );
+                          open("Run with " + provider + "?");
+                        }}
+                      >
+                        Resume session
+                      </button>
+                    )}
+                  </div>
+                )}
+                {task.status === "Failed" && setup && (
+                  <button
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => open("Retry setup?")}
+                  >
+                    Retry setup
+                  </button>
                 )}
                 {req && (
                   <div className="request alert">
-                    <b className="amber">Allow this command once?</b>
+                    <b className="amber">
+                      {isClaude
+                        ? "Allow this file change once?"
+                        : "Allow this command once?"}
+                    </b>
                     <pre className="command">{req.command}</pre>
                     <p>{req.reason}</p>
                     <p className="small">
-                      {req.cwd} · May affect files outside this worktree.
+                      {req.cwd}
+                      {!isClaude && " · May affect files outside this folder."}
                     </p>
                     <div className="actions">
                       {[false, true].map((allow) => (
@@ -741,7 +822,7 @@ function App() {
                     </div>
                   </div>
                 )}
-                {task.status === "Finished" && (
+                {!task.local && task.status === "Finished" && (
                   <button className="btn primary" onClick={review}>
                     <IconGitCompare />
                     Review changes
@@ -751,7 +832,18 @@ function App() {
             </div>
             <div className="composer">
               <div className="measure">
-                {data.error && <p className="amber small">{data.error}</p>}
+                {providerError && (
+                  <p className="amber small">{providerError}</p>
+                )}
+                {needsTrust && (
+                  <button
+                    className="accent"
+                    disabled={busy}
+                    onClick={projectSettings}
+                  >
+                    Review Claude access in project settings
+                  </button>
+                )}
                 {info.atCap && (
                   <p className="amber">
                     Task limit reached. New turns are paused.
@@ -761,10 +853,10 @@ function App() {
                   <textarea
                     className="form-control"
                     ref={editor}
-                    aria-label="Message Codex"
+                    aria-label={"Message " + provider}
                     value={draft}
                     maxLength={16000}
-                    placeholder="Ask Codex to make a change…"
+                    placeholder={"Message " + provider + "…"}
                     onChange={(e) => {
                       const text = e.target.value;
                       setDraft(text);
@@ -785,15 +877,16 @@ function App() {
                   />
                   <div className="tools">
                     <button onClick={() => open("Provider and privacy")}>
-                      <IconBrandOpenai />
-                      Codex
+                      {isClaude ? <IconBrandClaude /> : <IconBrandOpenai />}
+                      {provider}
                     </button>
                     <button
                       className="muted"
-                      onClick={() => open("Provider and privacy")}
+                      disabled={active(task) || locked}
+                      onClick={() => open("Task permissions")}
                     >
                       <IconShieldCheck />
-                      Supervised
+                      {modeName(task.mode)}
                     </button>
                     {active(task) ? (
                       <button
@@ -818,10 +911,21 @@ function App() {
                   </div>
                 </div>
                 <div className="foot">
-                  <IconGitBranch />
-                  <span className="clip" title={"cadence/" + id}>
-                    cadence/{id.slice(0, 8)} · {task.base.slice(0, 8)}
-                  </span>
+                  {task.local ? (
+                    <>
+                      <IconFolder />
+                      <span className="clip" title={task.repo}>
+                        {folder(task.repo)}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <IconGitBranch />
+                      <span className="clip" title={"cadence/" + id}>
+                        cadence/{id.slice(0, 8)} · {task.base.slice(0, 8)}
+                      </span>
+                    </>
+                  )}
                   <span className="push" />
                   {focusMode ? (
                     <button
@@ -836,8 +940,12 @@ function App() {
                     </button>
                   ) : (
                     <>
-                      <IconLock />
-                      Isolated worktree
+                      {!task.local && <IconLock />}
+                      {task.local
+                        ? "Local folder"
+                        : task.cleaned
+                          ? "Branch retained"
+                          : "Isolated worktree"}
                     </>
                   )}
                 </div>
@@ -852,8 +960,8 @@ function App() {
             <b>
               {warning
                 ? warning.used === 100
-                  ? "Codex limit reached"
-                  : "Low Codex allowance"
+                  ? providerName(warning.provider) + " limit reached"
+                  : "Low " + providerName(warning.provider) + " allowance"
                 : "Low task budget"}
             </b>
             <button
@@ -888,6 +996,71 @@ function App() {
       )}
       {modal && (
         <Modal key={modal} title={modal} close={close} busy={busy}>
+          {modal === "Project settings" && settings && (
+            <ProjectSettings
+              repo={project}
+              busy={busy}
+              initial={settings}
+              local={localProject}
+              save={(settings, approveSetup) =>
+                perform(async () => {
+                  await invoke("save_policy", {
+                    repo: project,
+                    settings,
+                    approveSetup,
+                  });
+                  close();
+                })
+              }
+            />
+          )}
+          {modal === "Task permissions" && task && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const mode = new FormData(e.currentTarget).get("mode") || null;
+                perform(async () => {
+                  await invoke("task_mode", { id, mode });
+                  close();
+                });
+              }}
+            >
+              <Permissions mode={policy?.mode} task={task} />
+              <p>
+                Applies to this task on its next turn. Read-only blocks agent
+                edits. Approved project setup runs separately.
+              </p>
+              <button className="btn primary" disabled={busy}>
+                Save permissions
+              </button>
+            </form>
+          )}
+          {modal === "Retry setup?" && setup && (
+            <>
+              <p>
+                Run this command again in the existing worktree without starting
+                an agent?
+              </p>
+              <pre className="command">{setup}</pre>
+              <button
+                className="btn primary"
+                disabled={busy}
+                onClick={() =>
+                  perform(async () => {
+                    await invoke("run_task", {
+                      id,
+                      prompt: "Retry setup",
+                      action: actionId(),
+                      setupOnly: true,
+                    });
+                    close();
+                  })
+                }
+              >
+                Run setup only
+              </button>
+            </>
+          )}
           {modal === "Parallel tasks" && (
             <form
               onSubmit={(e) => {
@@ -973,8 +1146,8 @@ function App() {
             >
               <p>
                 Send the displayed patch, including new files, and this goal to
-                a fresh read-only Codex session? The review counts toward your
-                task budget and may incur charges.
+                a fresh read-only {provider} session? The review counts toward
+                your task budget and may incur charges.
               </p>
               <label>
                 Review goal
@@ -985,15 +1158,22 @@ function App() {
                   defaultValue={task.title}
                 />
               </label>
-              <button className="btn primary" disabled={busy || !canSend}>
-                Send patch for review
-              </button>
+              {needsTrust ? (
+                <button type="button" className="btn" onClick={projectSettings}>
+                  Review Claude access
+                </button>
+              ) : (
+                <button className="btn primary" disabled={busy || !canSend}>
+                  Send patch for review
+                </button>
+              )}
             </form>
           )}
           {modal === "Task actions" && task && (
             <div className="taskActions">
               <p>
-                {task.title} · {folder(task.repo)} · {task.base.slice(0, 8)}
+                {task.title} · {folder(task.repo)} ·{" "}
+                {task.local ? "Local folder" : task.base.slice(0, 8)}
               </p>
               <button
                 onClick={() => {
@@ -1003,6 +1183,10 @@ function App() {
               >
                 <IconTerminal2 />
                 Open in Terminal
+              </button>
+              <button onClick={projectSettings}>
+                <IconSettings />
+                Project settings
               </button>
               <button onClick={() => open("Task usage")}>
                 <IconGauge />
@@ -1021,43 +1205,6 @@ function App() {
                 Clear local conversation
               </button>
             </div>
-          )}
-          {modal === "Initialize project?" && candidate && (
-            <>
-              <p>{candidate.path}</p>
-              <p>
-                This folder has no Git repository. Cadence can initialize{" "}
-                <b>main</b> and make a local first commit with the current
-                contents of these {candidate.files.length} files. Nothing will
-                be pushed.
-              </p>
-              <pre className="command">
-                {candidate.files.join("\n") || "Empty first commit"}
-              </pre>
-              <p>
-                Check for secrets. To exclude files, cancel, update .gitignore
-                and choose the folder again.
-              </p>
-              <div className="line">
-                <button className="btn" disabled={busy} onClick={close}>
-                  Cancel
-                </button>
-                <button
-                  className="btn primary push"
-                  disabled={busy}
-                  onClick={() =>
-                    perform(async () => {
-                      await invoke("initialize_project", {
-                        path: candidate.path,
-                      });
-                      await startProject(candidate.path);
-                    })
-                  }
-                >
-                  Initialize &amp; commit locally
-                </button>
-              </div>
-            </>
           )}
           {(modal === "Projects" || modal === "Add project") && (
             <Projects
@@ -1105,10 +1252,14 @@ function App() {
                 if (!title) return;
                 perform(async () => {
                   const key = await invoke<string>("create_task", {
-                    repo: path,
-                    id: actionId(),
-                    title,
-                    budget: limit,
+                    task: {
+                      repo: path,
+                      provider: form.get("provider"),
+                      mode: form.get("mode") || null,
+                      id: actionId(),
+                      title,
+                      budget: limit,
+                    },
                   });
                   setFilter(false);
                   setLimit(0);
@@ -1118,7 +1269,12 @@ function App() {
             >
               <label>
                 Project
-                <select name="project" defaultValue={project} required>
+                <select
+                  name="project"
+                  defaultValue={project}
+                  onChange={(e) => setTarget(e.target.value)}
+                  required
+                >
                   {data.projects.map((path) => (
                     <option key={path} value={path}>
                       {folder(path)} · {path}
@@ -1137,6 +1293,16 @@ function App() {
                   required
                 />
               </label>
+              <div className="taskOptions">
+                <label>
+                  Agent
+                  <select name="provider" defaultValue="codex">
+                    <option value="codex">Codex</option>
+                    <option value="claude">Claude</option>
+                  </select>
+                </label>
+                <Permissions mode={data.policies?.[target || project]?.mode} />
+              </div>
               <label>
                 Token limit · 0 for no limit
                 <input
@@ -1149,8 +1315,10 @@ function App() {
                 />
               </label>
               <p>
-                Creates a worktree from the current commit. No agent starts
-                until you send a message.
+                {data.local_projects.includes(target || project)
+                  ? "Tasks edit this folder directly, one at a time."
+                  : "Creates a worktree from the current commit."}{" "}
+                No agent starts until you send a message.
               </p>
               <button className="btn primary" disabled={busy}>
                 <IconPlus />
@@ -1168,11 +1336,12 @@ function App() {
                 Account quotas and context windows are separate.
               </p>
               <p>Estimated cost · Unknown</p>
-              <b>Codex account</b>
+              <b>Account usage</b>
               {quotas.length ? (
                 quotas.map((q) => (
                   <p key={q.id}>
-                    {q.name} · {quotaWindow(q)} window · {100 - q.used}% left
+                    {providerName(q.provider)} · {quotaWindow(q)} window ·{" "}
+                    {100 - q.used}% left
                     <br />
                     Resets {new Date(q.reset * 1000).toLocaleString()}
                   </p>
@@ -1215,28 +1384,51 @@ function App() {
               </form>
             </>
           )}
-          {modal === "Run with Codex?" && (
+          {modal === "Run with " + provider + "?" && (
             <>
               <p>
-                Send this prompt and relevant project context to Codex for{" "}
+                Send this prompt and relevant project context to {provider} for{" "}
                 {folder(task.repo)}? Your signed-in account may incur charges.
               </p>
               <pre className="command">{pending}</pre>
               <p>
-                Codex can edit this worktree. Escalated commands require
-                permission. Worktrees do not isolate all local data.
+                {task.mode === "read-only"
+                  ? "Read-only. Agent edits are blocked."
+                  : isClaude
+                    ? "Claude can read files and request individual edits. Shell commands are disabled."
+                    : "Codex can edit files. Escalated commands require permission."}{" "}
+                {task.local
+                  ? task.mode === "read-only"
+                    ? "This task reads the original folder."
+                    : "Edits go directly into the original folder."
+                  : "Worktrees do not isolate all local data."}
               </p>
-              <button className="btn primary" disabled={busy} onClick={run}>
-                Send to Codex
-              </button>
+              {setup && (
+                <>
+                  <p>Approved setup runs first in this worktree.</p>
+                  <pre className="command">{setup}</pre>
+                </>
+              )}
+              {needsTrust ? (
+                <button className="btn" onClick={projectSettings}>
+                  Review Claude access
+                </button>
+              ) : (
+                <button
+                  className="btn primary"
+                  disabled={busy || !canSend}
+                  onClick={run}
+                >
+                  Send to {provider}
+                </button>
+              )}
             </>
           )}
           {modal === "Clear conversation?" && (
             <>
               <p>
                 Remove local messages and the draft, then start with a fresh
-                session. The worktree, branch, usage and provider history
-                remain.
+                session. Your project files, usage and provider history remain.
               </p>
               <button
                 className="btn red"
@@ -1263,14 +1455,20 @@ function App() {
                     " · Local exporter check passed for this executable."}
               </p>
               <p>
-                Cadence stores history in local SQLite and sends no analytics.
-                Codex receives your requests and project context. Built-in
-                analytics and OTLP exporters are disabled at launch. Other
-                provider traffic can still occur.
+                {data.claude_error ||
+                  "Claude Code " +
+                    data.claude +
+                    " · Local exporter check passed for this executable."}
               </p>
               <p>
-                Supervised workspace writes · Network restricted for sandboxed
-                commands · {data.concurrency} concurrent agent slots
+                Cadence stores history in local SQLite and sends no analytics.
+                Your selected provider receives your requests and project
+                context. Built-in analytics and OTLP exporters are disabled at
+                launch. Other provider traffic can still occur.
+              </p>
+              <p>
+                Claude offers file tools. Codex restricts network access for
+                sandboxed commands. · {data.concurrency} concurrent agent slots
               </p>
               <p>
                 Close the window during a run to keep working in the menu bar.

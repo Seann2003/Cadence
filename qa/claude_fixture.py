@@ -1,0 +1,91 @@
+#!/usr/bin/python3
+"""Synthetic Claude stream-JSON peer. No provider credentials or network."""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+
+def send(**msg):
+    print(json.dumps(msg), flush=True)
+
+
+def option(name):
+    return sys.argv[sys.argv.index(name) + 1]
+
+
+assert all(s in sys.argv for s in ["--restricted", "--safe-mode", "--strict-mcp-config"])
+assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OTEL_EXPORTER_OTLP_ENDPOINT"} & os.environ.keys()
+assert os.environ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+assert os.environ["OTEL_SDK_DISABLED"] == "true"
+for key in ["LOGS", "TRACES", "METRICS"]:
+    assert os.environ[f"OTEL_{key}_EXPORTER"] == "none"
+assert json.loads(option("--settings"))["permissions"]["ask"] == ["Edit", "Write"]
+sid = sys.argv[-1]
+readonly = option("--permission-mode") == "dontAsk"
+permission = "dontAsk" if readonly else "default"
+tools = list(filter(None, option("--tools").split(",")))
+if readonly:
+    assert option("--permission-prompts") == "none"
+else:
+    assert option("--permission-prompt-tool") == "stdio"
+assert json.loads(input())["request"]["subtype"] == "initialize"
+send(type="system", subtype="ui_invalidate", session_id=sid)
+send(type="control_response", response=dict(
+    request_id="hello", subtype="success", response=dict(
+        pid=os.getpid(), claude_code_version="2.1.346",
+        analytics_disabled=not Path("analytics").exists(), remote_control_auto_enable=False,
+        current_permission_mode=permission, commands=[],
+        account=dict(apiProvider="firstParty", email="private@example.invalid"))))
+prompt = json.loads(input())
+assert prompt["session_id"] == sid
+goal = prompt["message"]["content"]
+if goal == "review":
+    assert tools == [] and "--no-session-persistence" in sys.argv and "--session-id" in sys.argv
+elif goal == "resume":
+    assert tools == ["Glob", "Grep", "Read"] and "--resume" in sys.argv
+elif goal == "malformed":
+    print("{", flush=True)
+    sys.exit()
+else:
+    assert tools == ["Edit", "Glob", "Grep", "Read", "Write"]
+if goal == "unsafe":
+    tools.append("Bash")
+send(type="system", subtype="init", claude_code_version="2.1.346", cwd=os.getcwd(),
+     session_id=sid, tools=tools, permissionMode=permission, analytics_disabled=True,
+     mcp_servers=[], slash_commands=[], additional_directories=[])
+send(type="rate_limit_event", rate_limit_info=dict(rateLimitType="five_hour",
+     utilization=0.96, resetsAt=int(time.time()) + 3600))
+for _ in range(2):
+    send(type="assistant", session_id=sid, message=dict(id="same-message",
+         usage=dict(input_tokens=7, output_tokens=1), content=[]))
+operation = dict(file_path=str(Path.cwd() / "file"), content="do not persist tool input")
+
+
+def ask(uid, tool):
+    send(type="control_request", request_id=uid,
+         request=dict(subtype="can_use_tool", tool_name=tool,
+                      input=dict(operation, content="cancelled") if uid == "stale" else operation))
+
+
+def expect(uid, allow):
+    result = json.loads(input())["response"]
+    assert result["request_id"] == uid
+    if allow:
+        assert result["response"] == dict(behavior="allow", updatedInput=operation)
+    else:
+        assert result["response"]["behavior"] == "deny"
+
+
+ask("unsupported", "Bash")
+expect("unsupported", False)
+if not readonly:
+    ask("stale", "Write")
+    send(type="control_cancel_request", request_id="stale")
+ask("active", "Write")
+expect("active", goal == "accept")
+send(type="result", session_id="wrong" if goal == "wrong-session" else sid,
+     subtype="success", is_error=False, result=goal,
+     usage=dict(input_tokens=10, output_tokens=4, cache_read_input_tokens=3,
+                cache_creation_input_tokens=2), modelUsage={"total": 300})

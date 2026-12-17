@@ -1,0 +1,232 @@
+{
+  "app": "cadence",
+  "launch": "99e4e24002064636",
+  "scenario": "idle",
+  "system": [
+    "26.6.2",
+    "arm64"
+  ],
+  "interval": 1,
+  "tail": 5,
+  "notes": [],
+  "settled_mib": {
+    "app": 25.517,
+    "helpers": 83.034,
+    "providers": 0.0,
+    "tools": 0.0,
+    "combined": 107.785
+  },
+  "sampled_peak_mib": 107.817,
+  "samples": [
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26772512,
+        "helpers": 87084176,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113053872
+      },
+      "seconds": 0.089
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26772512,
+        "helpers": 87084176,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113053872
+      },
+      "seconds": 1.125
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26772512,
+        "helpers": 87084176,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113053872
+      },
+      "seconds": 2.124
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26772512,
+        "helpers": 87084176,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113053872
+      },
+      "seconds": 3.101
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26772512,
+        "helpers": 87084176,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113053872
+      },
+      "seconds": 4.088
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26756128,
+        "helpers": 87067792,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113021104
+      },
+      "seconds": 5.102
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26756128,
+        "helpers": 87067792,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113021104
+      },
+      "seconds": 6.111
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26756128,
+        "helpers": 87067792,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113021104
+      },
+      "seconds": 7.1
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26756128,
+        "helpers": 87067792,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113021104
+      },
+      "seconds": 8.123
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26756128,
+        "helpers": 87067792,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113021104
+      },
+      "seconds": 9.122
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26756128,
+        "helpers": 87067792,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113021104
+      },
+      "seconds": 10.123
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26756128,
+        "helpers": 87067792,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113021104
+      },
+      "seconds": 11.113
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26756128,
+        "helpers": 87067792,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113021104
+      },
+      "seconds": 12.123
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26756128,
+        "helpers": 87067792,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113021104
+      },
+      "seconds": 13.096
+    },
+    {
+      "counts": {
+        "app": 1,
+        "helpers": 5
+      },
+      "bytes": {
+        "app": 26756128,
+        "helpers": 87067792,
+        "providers": 0,
+        "tools": 0,
+        "combined": 113021104
+      },
+      "seconds": 14.124
+    }
+  ]
+}

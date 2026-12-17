@@ -114,17 +114,20 @@ pub struct Session<'a> {
 fn error(e: impl ToString) -> String {
     e.to_string()
 }
-async fn write(pipe: &mut ChildStdin, msg: Value) -> Result<()> {
+pub(crate) async fn write(pipe: &mut ChildStdin, msg: Value) -> Result<()> {
     let mut bytes = serde_json::to_vec(&msg).map_err(error)?;
     bytes.push(b'\n');
     timeout(Duration::from_secs(10), pipe.write_all(&bytes))
         .await
-        .map_err(|_| "Codex input timed out.")?
+        .map_err(|_| "Provider input timed out.")?
         .map_err(error)
 }
 const LIMIT: u64 = 8 * 1024 * 1024;
 // The caller retains partial bytes if a reply wins the select during a read.
-async fn frame(reader: &mut BufReader<ChildStdout>, bytes: &mut Vec<u8>) -> Result<Value> {
+pub(crate) async fn frame(
+    reader: &mut BufReader<ChildStdout>,
+    bytes: &mut Vec<u8>,
+) -> Result<Value> {
     let size = reader
         .take(LIMIT + 1 - bytes.len() as u64)
         .read_until(b'\n', bytes)
@@ -132,14 +135,14 @@ async fn frame(reader: &mut BufReader<ChildStdout>, bytes: &mut Vec<u8>) -> Resu
         .map_err(error)?;
     if size == 0 {
         return Err(
-            "Codex closed the session before completion. Check your Codex login and configuration."
+            "Provider closed the session before completion. Check your provider login and configuration."
                 .into(),
         );
     }
     if bytes.len() as u64 > LIMIT || bytes.last() != Some(&b'\n') {
-        return Err("Incomplete or oversized Codex message.".into());
+        return Err("Incomplete or oversized provider message.".into());
     }
-    serde_json::from_slice(bytes).map_err(|_| "Malformed Codex response.".into())
+    serde_json::from_slice(bytes).map_err(|_| "Malformed provider response.".into())
 }
 fn private(c: &Value) -> bool {
     c["analytics"]["enabled"] == false
@@ -193,6 +196,10 @@ fn request(v: &Value) -> Option<Approval> {
 }
 fn spawn(binary: &Path, path: &Path) -> Result<tokio::process::Child> {
     Command::new(binary)
+        .env_remove("CODEX_INTERNAL_ORIGINATOR_OVERRIDE")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("CODEX_SESSION_ID")
+        .env_remove("CODEX_TOOL_CALL_ID")
         .args([
             "app-server",
             "-c",
@@ -297,7 +304,7 @@ pub async fn refresh_limits(binary: &Path, db: &Mutex<Db>) -> Result<()> {
             db.observe_quota(&owner,&data["rateLimits"]).map_err(error)?;
         }
         let resets=data["rateLimitResetCredits"]["availableCount"].as_u64();
-        db.0.execute("UPDATE current_account SET resets=? WHERE owner=?",params![resets,owner]).map_err(error)?;
+        db.0.execute("UPDATE current_account SET resets=? WHERE id=1 AND owner=?",params![resets,owner]).map_err(error)?;
         tx.commit().map_err(error)?;
         Ok(())
     }).await;
@@ -310,10 +317,10 @@ pub async fn refresh_limits(binary: &Path, db: &Mutex<Db>) -> Result<()> {
 }
 
 impl Session<'_> {
-    fn db<T>(&self, f: impl FnOnce(&Db) -> rusqlite::Result<T>) -> Result<T> {
+    pub(crate) fn db<T>(&self, f: impl FnOnce(&Db) -> rusqlite::Result<T>) -> Result<T> {
         f(&self.db.lock().unwrap()).map_err(error)
     }
-    fn state(&self, state: &str) -> Result<()> {
+    pub(crate) fn state(&self, state: &str) -> Result<()> {
         self.db(|db| db.status(self.id, state))?;
         (self.notify)();
         Ok(())
@@ -361,14 +368,10 @@ impl Session<'_> {
     ) -> Result<&'static str> {
         let mut bytes = Vec::new();
 
-        self.db(|d| {
-            d.0.execute("UPDATE tasks SET pid=? WHERE id=?", params![pid, self.id])
-        })?;
-        let previous = if self.review {
-            None
-        } else {
-            self.db(|d| d.task(self.id))?.thread
-        };
+        crate::recovery::register(&self.db.lock().unwrap(), self.id, pid)?;
+        let task = self.db(|d| d.task(self.id))?;
+        let read_only = self.review || task.mode == "read-only";
+        let previous = if self.review { None } else { task.thread };
         let mut reviewer_tokens = 0;
         let mut answered = false;
 
@@ -382,9 +385,11 @@ impl Session<'_> {
         };
         self.db(|d| d.account(&owner))?;
         let mut opts = json!({"cwd":path,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"workspace-write","modelProvider":"openai"});
-        if self.review {
+        if read_only {
             opts["approvalPolicy"] = json!("never");
             opts["sandbox"] = json!("read-only");
+        }
+        if self.review {
             opts["ephemeral"] = json!(true);
         }
         let method = if let Some(prev) = &previous {
@@ -427,7 +432,7 @@ impl Session<'_> {
                 let res = &value["result"];
                 match expected {
                     3 => {
-                        if !supervised(res, path, self.review) {
+                        if !supervised(res, path, read_only) {
                             return Err("Codex could not enforce the requested workspace and supervised permissions.".into());
                         }
                         let id = res["thread"]["id"].as_str().ok_or("Missing thread ID")?;
@@ -462,8 +467,7 @@ impl Session<'_> {
             let method = value["method"].as_str().unwrap_or("");
             let ours = thread.is_some() && p["threadId"].as_str() == thread.as_deref();
             if value.get("id").is_some() {
-                if !self.review && ours && turn.is_some() && p["turnId"].as_str() == turn.as_deref()
-                {
+                if !read_only && ours && turn.is_some() && p["turnId"].as_str() == turn.as_deref() {
                     if let Some(req) = request(&value) {
                         if pending.values().any(|id| id == &value["id"]) {
                             return Err("Duplicate approval id".into());
@@ -616,6 +620,27 @@ impl Session<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    #[ignore = "Explicit account-only verification using the signed-in Codex CLI"]
+    async fn live_limits() {
+        let db = Mutex::new(Db::open(Path::new(":memory:")).unwrap());
+        let binary = discover().unwrap();
+        refresh_limits(&binary, &db).await.unwrap();
+        let windows = db.lock().unwrap().quotas().unwrap();
+        assert!(
+            !windows.is_empty(),
+            "The provider returned no current allowance windows"
+        );
+        for window in &windows {
+            assert!(window["used"].as_u64().is_some_and(|n| n <= 100));
+            assert!(window["reset"].as_u64().is_some_and(|n| n > 0));
+        }
+        println!(
+            "Confirmed {} live windows with usage and future resets",
+            windows.len()
+        );
+    }
+
     #[tokio::test]
     async fn approvals_route_once_and_partial_frames_survive() {
         let dir = tempfile::tempdir().unwrap();

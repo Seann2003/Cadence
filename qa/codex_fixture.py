@@ -28,17 +28,24 @@ if request["method"]=="account/rateLimits/read":
     send(id=6,result={"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":91,"resetsAt":int(time.time())+3600},"secondary":{"usedPercent":40,"resetsAt":int(time.time())+86400}}},"rateLimitResetCredits":{"availableCount":2}})
     assert sys.stdin.read()==""
     sys.exit()
-assert request["method"]=="thread/start"
+assert request["method"] in ("thread/start", "thread/resume")
 opts=request["params"]
-review = opts["sandbox"]=="read-only"
-if review:
-    assert opts["approvalPolicy"]=="never" and opts["ephemeral"]
+readonly = opts["sandbox"]=="read-only"
+review = opts.get("ephemeral", False)
+if readonly:
+    assert opts["approvalPolicy"]=="never"
 else:
-    assert opts["approvalPolicy"]=="on-request" and opts["sandbox"]=="workspace-write"
+    assert not review and opts["approvalPolicy"]=="on-request" and opts["sandbox"]=="workspace-write"
 assert opts["cwd"]==os.getcwd()
-thread = "review" if review else "thread"
+thread = "review" if review else ("readonly-builder" if readonly else "thread")
+if request["method"] == "thread/resume":
+    assert not review
+    if opts["threadId"] == "expired":
+        send(id=3, error={"code": -32602, "message": "This saved session has expired."})
+        sys.exit()
+    assert opts["threadId"] == thread
 send(id=3, result={**opts, "thread": {"id": thread}, "sandbox": {
-    "type": "readOnly" if review else "workspaceWrite", "networkAccess": False, "writableRoots": []}})
+    "type": "readOnly" if readonly else "workspaceWrite", "networkAccess": False, "writableRoots": []}})
 send(method="account/rateLimits/updated",params={"rateLimits":{"primary":{"usedPercent":91,"resetsAt":int(time.time())+3600}}})
 goal = receive("turn/start")["input"][0]["text"]
 send(id=4,result={"turn": {"id":"turn"}})

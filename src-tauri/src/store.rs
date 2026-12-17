@@ -20,6 +20,14 @@ pub struct Task {
     pub tokens: Option<i64>,
     pub warned: bool,
     pub draft: String,
+    pub provider: String,
+    pub mode_override: Option<String>,
+    pub mode: String,
+    pub setup_pending: bool,
+    pub cleaned: bool,
+    pub last_message_id: Option<i64>,
+    pub has_thread: bool,
+    pub local: bool,
     #[serde(skip)]
     pub thread: Option<String>,
 }
@@ -44,7 +52,7 @@ impl Db {
         let version: i32 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 2 {
+        if version > 3 {
             return Err("This database needs a newer Cadence version.".into());
         }
         c.execute_batch(
@@ -76,6 +84,21 @@ impl Db {
             INSERT INTO transcript(transcript,rowid,body) VALUES('delete',old.id,old.body); END;
             PRAGMA user_version=2;").map_err(|e|e.to_string())?;
         }
+        if version < 3 {
+            tx.execute_batch("
+            CREATE TABLE local_projects(repo TEXT PRIMARY KEY REFERENCES projects(path),stamp TEXT NOT NULL);
+            ALTER TABLE tasks ADD COLUMN local INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE tasks ADD COLUMN process_stamp TEXT;
+            ALTER TABLE tasks ADD COLUMN workspace_stamp TEXT;
+            ALTER TABLE tasks ADD COLUMN cleaned_source TEXT;
+            ALTER TABLE tasks ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex' CHECK(provider IN ('codex','claude'));
+            ALTER TABLE tasks ADD COLUMN mode_override TEXT CHECK(mode_override IN ('supervised','read-only'));
+            ALTER TABLE tasks ADD COLUMN setup_pending INTEGER NOT NULL DEFAULT 0;
+            CREATE TABLE project_settings(repo TEXT PRIMARY KEY REFERENCES projects(path),
+              identity TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('supervised','read-only')),
+              setup TEXT NOT NULL, claude_trusted INTEGER NOT NULL);
+            PRAGMA user_version=3;").map_err(|e| e.to_string())?;
+        }
         tx.execute_batch(
             "CREATE TEMP TABLE current_account(id INTEGER PRIMARY KEY, owner TEXT NOT NULL,resets INTEGER);
             DELETE FROM allowances WHERE reset<=unixepoch();",
@@ -91,9 +114,18 @@ impl Db {
         )?;
         Ok(())
     }
+    pub fn claude_account(&self, owner: &str) -> Sql<()> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO current_account(id,owner) VALUES(2,?)",
+            [owner],
+        )?;
+        Ok(())
+    }
     pub fn resets(&self) -> Sql<Option<u32>> {
         self.0
-            .query_row("SELECT resets FROM current_account", [], |r| r.get(0))
+            .query_row("SELECT resets FROM current_account WHERE id=1", [], |r| {
+                r.get(0)
+            })
             .optional()
             .map(Option::flatten)
     }
@@ -124,16 +156,16 @@ impl Db {
         Ok(())
     }
     pub fn quotas(&self) -> Sql<Vec<serde_json::Value>> {
-        let mut stmt=self.0.prepare("SELECT allowances.rowid,name,kind,minutes,used,reset,dismissed
+        let mut stmt=self.0.prepare("SELECT allowances.rowid,name,kind,minutes,used,reset,dismissed,current_account.id
             FROM allowances JOIN current_account USING(owner) WHERE reset>unixepoch() ORDER BY used DESC,reset")?;
         let rows=stmt.query_map([],|r|Ok(serde_json::json!({
             "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,
-            "minutes":r.get::<_,Option<i64>>(3)?,"used":r.get::<_,i64>(4)?,"reset":r.get::<_,i64>(5)?,"dismissed":r.get::<_,bool>(6)?
+            "minutes":r.get::<_,Option<i64>>(3)?,"used":r.get::<_,i64>(4)?,"reset":r.get::<_,i64>(5)?,"dismissed":r.get::<_,bool>(6)?,"provider":if r.get::<_,i64>(7)?==2 {"claude"}else{"codex"}
         })))?;
         rows.collect()
     }
     pub fn dismiss_quota(&self, id: i64, reset: i64) -> Sql<()> {
-        self.0.execute("UPDATE allowances SET dismissed=1 WHERE rowid=? AND reset=? AND used>=90 AND owner=(SELECT owner FROM current_account)",params![id,reset])?;
+        self.0.execute("UPDATE allowances SET dismissed=1 WHERE rowid=? AND reset=? AND used>=90 AND owner IN (SELECT owner FROM current_account)",params![id,reset])?;
         Ok(())
     }
     pub fn search(&self, text: &str) -> Sql<Vec<String>> {
@@ -165,7 +197,24 @@ impl Db {
         Ok(())
     }
     pub fn task(&self, id: &str) -> Sql<Task> {
-        self.0.query_row("SELECT id,repo,base,title,status,budget,tokens,warned,draft,thread FROM tasks WHERE id=?",[id],|r|Ok(Task{id:r.get(0)?,repo:r.get(1)?,base:r.get(2)?,title:r.get(3)?,status:r.get(4)?,budget:r.get(5)?,tokens:r.get(6)?,warned:r.get(7)?,draft:r.get(8)?,thread:r.get(9)?}))
+        self.0.query_row("SELECT id,tasks.repo,base,title,status,budget,tokens,warned,draft,thread,
+            provider,mode_override,coalesce(mode_override,mode,'supervised'),setup_pending,
+            cleaned_source IS NOT NULL,(SELECT max(id) FROM messages WHERE task=tasks.id),thread IS NOT NULL,local
+            FROM tasks LEFT JOIN project_settings USING(repo) WHERE id=?", [id], |r| Ok(Task {
+            id:r.get(0)?,repo:r.get(1)?,base:r.get(2)?,title:r.get(3)?,status:r.get(4)?,
+            budget:r.get(5)?,tokens:r.get(6)?,warned:r.get(7)?,draft:r.get(8)?,thread:r.get(9)?,
+            provider:r.get(10)?,mode_override:r.get(11)?,mode:r.get(12)?,setup_pending:r.get(13)?,
+            cleaned:r.get(14)?,last_message_id:r.get(15)?,has_thread:r.get(16)?,local:r.get(17)?
+        }))
+    }
+    pub fn local_stamp(&self, repo: &str) -> Sql<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT stamp FROM local_projects WHERE repo=?",
+                [repo],
+                |r| r.get(0),
+            )
+            .optional()
     }
     pub fn for_list(&self) -> Sql<Vec<Task>> {
         let mut stmt = self.0.prepare("SELECT id FROM tasks ORDER BY rowid DESC")?;
@@ -216,6 +265,13 @@ impl Db {
             {
                 return Ok(false);
             }
+            // Direct edits share files. Reserve the directory for this task, including
+            // queued and detached sessions and nested local folders.
+            if tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks a JOIN tasks b ON b.local=1 AND a.id<>b.id
+                WHERE a.id=? AND a.local=1 AND b.status IN ('Queued','Starting','Running','Approval','Stopping','Detached','Check workspace')
+                AND (instr(a.repo||'/',b.repo||'/')=1 OR instr(b.repo||'/',a.repo||'/')=1))",[id],|r|r.get::<_,bool>(0))? {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
             let n=tx.execute("UPDATE tasks SET status='Queued',review_key=NULL,draft=CASE WHEN ? THEN draft ELSE '' END WHERE id=? AND status IN ('Ready','Finished','Failed','Stopped','Interrupted') AND (budget=0 OR COALESCE(tokens,0)<budget)",params![review,id])?;
             if n == 0 {
                 return Err(rusqlite::Error::QueryReturnedNoRows);
@@ -226,7 +282,9 @@ impl Db {
             Ok(true)
         };
         run().map_err(|e| {
-            if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
+            if matches!(e, rusqlite::Error::InvalidQuery) {
+                "Another task is using this local folder. Finish or stop it first.".into()
+            } else if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
                 "This task is busy, blocked or has reached its token limit.".into()
             } else {
                 e.to_string()
@@ -351,7 +409,7 @@ mod tests {
         db.0.execute("UPDATE tasks SET tokens=20", []).unwrap();
         assert!(db.queue("q", "action", "over limit", false).is_err());
         assert!(db.queue("s", "action", "uncertain", false).is_err());
-        db.0.execute_batch("PRAGMA user_version=3").unwrap();
+        db.0.execute_batch("PRAGMA user_version=4").unwrap();
         drop(db);
         assert!(Db::open(&path).is_err());
     }
