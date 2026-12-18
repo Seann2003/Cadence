@@ -35,7 +35,7 @@ dialog .dropdown[data-popup-open] {
   max-height: min(360px, var(--available-height));
   display: flex;
   flex-direction: column;
-  background: #202020;
+  background: var(--raised);
   color: var(--ink);
   border: 1px solid var(--edge);
   border-radius: 11px;
@@ -75,7 +75,7 @@ dialog .dropdown[data-popup-open] {
   outline: none;
 }
 .dropdownRow[data-highlighted] {
-  background: #ffffff12;
+  background: var(--hover);
 }
 .dropdownRow[data-selected] {
   color: var(--accent);

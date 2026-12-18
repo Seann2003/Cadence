@@ -100,7 +100,6 @@ dialog .allowHelpers input {
   height: 15px;
   margin: 0;
   padding: 0;
-  accent-color: var(--accent);
 }
 dialog .helperLimits label {
   flex: 1;

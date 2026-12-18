@@ -1,6 +1,6 @@
 .composer .box {
   padding: 13px 9px 9px;
-  background: #171717;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 17px;
 }
@@ -8,7 +8,7 @@
   border-color: var(--edge);
 }
 .composer .box:has(textarea:focus) {
-  border-color: var(--accent);
+  border-color: var(--primary);
 }
 .composer .box textarea.form-control {
   font: 16px/1.5 var(--ui);
@@ -45,11 +45,11 @@
   stroke-width: 2.2;
 }
 #app .tools .stop {
-  background: #e53949;
-  color: white;
+  background: var(--danger);
+  color: var(--paper);
 }
 #app .tools .stop:hover {
-  background: #f44854;
+  background: var(--red);
 }
 .tools .stop svg {
   width: 12px;
@@ -89,7 +89,7 @@
   bottom: calc(100% + 8px);
   right: 0;
   width: min(570px, 100%);
-  background: #191919;
+  background: var(--raised);
   color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -121,7 +121,7 @@
   padding: 6px;
   align-items: center;
   gap: 4px;
-  background: #141414;
+  background: var(--paper);
 }
 .pickerRail button {
   width: 34px;
@@ -133,10 +133,10 @@
   height: 21px;
 }
 .pickerRail .claude {
-  color: #de8565;
+  color: var(--peach);
 }
 .pickerRail [aria-pressed="true"] {
-  background: #ffffff16;
+  background: var(--chosen);
   color: var(--ink);
 }
 .pickerRail .reloadCatalog {
@@ -164,7 +164,7 @@
 }
 .pickerHeading:focus-within {
   color: var(--ink);
-  background: #ffffff04;
+  background: var(--inset);
 }
 .pickerHeading span {
   margin-left: auto;
@@ -201,7 +201,7 @@
 }
 .modelRow[data-cursor="true"],
 .reasonList button[aria-pressed="true"] {
-  background: #ffffff0c;
+  background: var(--hover);
 }
 .modelRow button:first-child,
 .reasonList button {
@@ -221,7 +221,7 @@
 .modelRow kbd {
   margin-left: auto;
   padding: 2px 4px;
-  background: #ffffff08;
+  background: var(--inset);
   border: 0;
   border-radius: 4px;
 }
@@ -266,12 +266,12 @@
 }
 .speed {
   display: flex;
-  background: #ffffff08;
+  background: var(--inset);
   color: var(--sub);
   border-radius: 7px;
 }
 .speed [aria-pressed="true"] {
-  background: #ffffff12;
+  background: var(--chosen);
   color: var(--ink);
 }
 @media (max-width: 850px) {

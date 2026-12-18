@@ -78,10 +78,10 @@ aside .scope {
   border-radius: 0;
 }
 .sessionRow .claudeMark {
-  color: #edaa89;
+  color: var(--peach);
 }
 .sessionRow .codexMark {
-  color: #c3d8ea;
+  color: var(--ink);
 }
 .item.sessionRow .caption {
   display: flex;
@@ -104,7 +104,7 @@ aside .scope {
   width: 7px;
   height: 7px;
   flex: none;
-  background: var(--blue);
+  background: var(--peach);
 }
 .moreRows {
   color: var(--sub);

@@ -162,10 +162,10 @@ dialog.modal-content:has(.repository) {
   flex: 1;
 }
 .repository .code .newline {
-  color: var(--green, #84dc93);
+  color: var(--green);
 }
 .repository .code .removed {
-  color: var(--red, #fc9ca6);
+  color: var(--red);
 }
 .inboxButtons {
   border-top: 1px solid var(--line);

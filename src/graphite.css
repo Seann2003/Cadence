@@ -42,7 +42,27 @@
   font-display: swap;
 }
 :root {
-  --fg: var(--foreground, CanvasText);
+  /* Ember */
+  --paper: #140e0b;
+  --surface: #221813;
+  --primary: #ff6a1a;
+  --accent: #ffc46b;
+  --ink: #fbf1e8;
+  --chrome: #100b08;
+  --rail: var(--surface);
+  --raised: var(--surface);
+  --sub: #bdaea3;
+  --line: #fbf1e821;
+  --edge: #fbf1e839;
+  --inset: #fbf1e80d;
+  --hover: #ff6a1a1c;
+  --chosen: #ff6a1a33;
+  --green: #b6d58d;
+  --red: #ff9e88;
+  --amber: var(--accent);
+  --peach: #ff995c;
+  --danger: #ff725c;
+  --error-bg: #4c201a;
   --ui:
     "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Helvetica Neue",
     sans-serif;
@@ -53,32 +73,17 @@
 }
 body {
   margin: 0;
-  color: var(--fg);
+  color: var(--ink);
   font: 16px/1.5 var(--ui);
   -webkit-font-smoothing: antialiased;
   color-scheme: dark;
+  accent-color: var(--primary);
 }
 main {
   container-type: inline-size;
   margin: auto;
 }
 #app {
-  /* XY-Zed 0.1.4 · Daniel Zarifpour · public/XY-Zed-LICENSE.txt */
-  --chrome: #0a0a0a;
-  --paper: #121212;
-  --rail: #1b1b1b;
-  --raised: #1b1b1b;
-  --hover: #7de48620;
-  --line: #ffffff20;
-  --edge: #ffffff30;
-  --ink: #f7f7f8;
-  --sub: #aca8ae;
-  --accent: #7de486;
-  --chosen: #7de48635;
-  --green: #96df71;
-  --red: #ffa3b5;
-  --amber: #fee56c;
-  --blue: #08e7c5;
   --gutter: clamp(18px, 3.6cqw, 58px);
   --sidebar: clamp(206px, 22cqw, 278px);
   background: var(--paper);
@@ -135,12 +140,12 @@ button {
 button:focus-visible,
 input:focus-visible,
 summary:focus-visible {
-  outline: 2px solid var(--accent, #7de486);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 button:hover {
-  background: var(--hover, #7772);
-  color: var(--ink, inherit);
+  background: var(--hover);
+  color: var(--ink);
 }
 button:disabled {
   opacity: 0.5;
@@ -191,9 +196,11 @@ small,
 .ic {
   color: var(--sub);
 }
-.accent,
-.mark {
+.accent {
   color: var(--accent);
+}
+.mark {
+  color: var(--primary);
 }
 .green {
   color: var(--green);
@@ -202,7 +209,7 @@ small,
   color: var(--amber);
 }
 .blue {
-  color: var(--blue);
+  color: var(--peach);
 }
 .red {
   color: var(--red);
@@ -220,8 +227,8 @@ small,
 }
 .primary,
 .primary:hover {
-  background: var(--accent);
-  color: #121212;
+  background: var(--primary);
+  color: var(--paper);
   border-color: transparent;
   font-weight: 600;
 }
@@ -358,14 +365,14 @@ button[aria-current="true"] {
   border-radius: 3px;
 }
 .bar i {
-  background: var(--accent);
+  background: var(--primary);
   height: 100%;
   border-radius: 3px;
 }
 .dot {
   height: 7px;
   width: 7px;
-  background: var(--blue);
+  background: var(--peach);
   border-radius: 50%;
 }
 .headTitle {
@@ -516,10 +523,10 @@ input::placeholder {
   padding-block: 5px;
 }
 .kw {
-  color: #d4adff;
+  color: var(--peach);
 }
 .val {
-  color: #ffd599;
+  color: var(--accent);
 }
 .bottom {
   padding: 14px;
@@ -575,7 +582,7 @@ dialog input {
   width: calc(var(--sidebar) - 20px);
   padding: 13px;
   background: var(--raised);
-  border: 1px solid #796b26;
+  border: 1px solid #ffc46b78;
   border-radius: 12px;
   box-shadow: 0 6px 26px #0006;
   font-size: 14px;
@@ -610,7 +617,7 @@ dialog input {
   --tblr-control-bg: var(--raised);
   --tblr-control-fg: var(--ink);
   --tblr-font-weight-medium: 400;
-  --tblr-primary: var(--accent);
+  --tblr-primary: var(--primary);
 }
 [hidden],
 dialog:not([open]) {
@@ -666,7 +673,7 @@ dialog[open] {
 }
 html,
 body {
-  background: #121212;
+  background: var(--paper);
   overflow: hidden;
 }
 #app {
@@ -788,8 +795,8 @@ hr {
 }
 .error {
   padding: 12px 16px;
-  background: #54051b;
-  color: #ffa3b5;
+  background: var(--error-bg);
+  color: var(--red);
   border-radius: 7px;
   display: flex;
   align-items: center;
@@ -889,13 +896,13 @@ nav kbd,
   color: var(--sub);
 }
 
-#app button:not(.primary):hover {
+#app button:not(.primary, .stop):hover {
   background: var(--hover);
   color: var(--ink);
 }
 #app button.primary:hover {
-  background: var(--accent);
-  color: #121212;
+  background: var(--primary);
+  color: var(--paper);
 }
 #app button[aria-current="true"] {
   background: var(--chosen);
@@ -905,7 +912,7 @@ nav kbd,
   color: var(--ink);
 }
 #app .error {
-  color: #ffa3b5;
+  color: var(--red);
 }
 #app button:disabled {
   opacity: 0.55;
@@ -951,7 +958,7 @@ aside header .ic {
 .message {
   white-space: normal;
   overflow-wrap: anywhere;
-  color: #f7f7f8;
+  color: var(--ink);
   line-height: 1.6;
   text-wrap: wrap;
 }
@@ -976,7 +983,7 @@ aside header .ic {
 }
 .message :not(pre) > code,
 .ready code {
-  background: #ffffff0d;
+  background: var(--inset);
   border-radius: 5px;
   padding: 2px 5px;
   font-size: 14px;
@@ -1038,7 +1045,7 @@ aside header .ic {
   bottom: auto;
 }
 #app .menu .new svg {
-  color: var(--accent);
+  color: var(--primary);
 }
 #app .menu button {
   font-size: 14px;
@@ -1152,12 +1159,12 @@ dialog.modal-content:has(.projects) {
   font-size: 13px;
 }
 .diff .newline {
-  background: #18461890;
-  color: #cef0b9;
+  background: #99c36424;
+  color: var(--green);
 }
 .diff .removed {
-  background: #54051b90;
-  color: #ffa3b5;
+  background: #e956372b;
+  color: var(--red);
 }
 .receipt {
   font-size: 14px;
@@ -1165,7 +1172,7 @@ dialog.modal-content:has(.projects) {
   margin: 18px 0;
 }
 ::selection {
-  background: #7de4863d;
+  background: #ff6a1a59;
 }
 #app textarea:focus-visible {
   outline: none;
@@ -1328,7 +1335,6 @@ dialog .choice input {
   height: 16px;
   margin: 0;
   flex: none;
-  accent-color: var(--accent);
 }
 dialog.modal-content:has(.settings) {
   width: 490px;
